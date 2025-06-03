@@ -74,7 +74,7 @@ class Flat():
         try:
             async with session.get(img_url, headers=headers) as response:
                 if response.status != 200:
-                    print(
+                    logger.error(
                         f"Failed to download image from {img_url} - {response.status}")
                     return None
 

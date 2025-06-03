@@ -218,7 +218,7 @@ class TelegramBot:
             current_price_line = f"    <i>{date}</i>: {flat.price}€\n"
             price_history_text = current_price_line + price_history_text
 
-        price_history_text += "<b>Cenu vēsture: </b>\n"
+        price_history_text = "<b>Cenu vēsture: </b>\n" + price_history_text
 
         text = (
             f"<b>{msg_title}</b>\n"
