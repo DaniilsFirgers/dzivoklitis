@@ -15,6 +15,7 @@ from scraper.utils.meta import find_flat_price, get_coordinates
 FLAT_DESCRIPTION_SELECTOR = "a.am"
 FLAT_STREET_SELECTOR = "td.msga2-o.pp6"
 IMAGE_SELECTOR = "img.isfoto.foto_list"
+SS_FLAT_PARAMS_SIZE = 7  # Number of street info tags per flat
 
 
 class SludinajumuServissParser(BaseParser):
@@ -25,11 +26,13 @@ class SludinajumuServissParser(BaseParser):
         self.look_back_arg = config.timeframe
         self.telegram_bot = telegram_bot
         self.semaphore = asyncio.Semaphore(3)
+        self.flat_semaphore = asyncio.Semaphore(6)
+        self.page_semaphore = asyncio.Semaphore(3)
 
     async def fetch_page(self, session: aiohttp.ClientSession, url: str, retries: int = 3, delay: int = 1) -> str | None:
         for retry in range(retries):
             try:
-                async with session.get(url) as response:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as response:
                     if response.status != 200:
                         logger.error(
                             f"Failed to fetch page {url} - Status: {response.status}")
@@ -55,10 +58,17 @@ class SludinajumuServissParser(BaseParser):
 
         pages = self.extract_page_numbers(BeautifulSoup(base_html, "lxml"))
 
-        tasks = [asyncio.create_task(self.scrape_page(
-            session, original_district, district, page)) for page in pages]
+        async def limited_page_process(page: int):
+            async with self.page_semaphore:
+                await self.scrape_page(session, original_district, district, page)
 
-        await asyncio.gather(*tasks)
+        tasks = [asyncio.create_task(limited_page_process(page))
+                 for page in pages]
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, Exception):
+                logger.error(f"Error processing page in {Source.SS}: {result}")
 
     def extract_page_numbers(self, soup: BeautifulSoup) -> list[int]:
         """Extracts pagination page numbers from a BeautifulSoup object safely."""
@@ -76,9 +86,13 @@ class SludinajumuServissParser(BaseParser):
                     pages.append(int(text))
         except Exception as e:
             logger.warning(
-                f"Pagination parsing failed, defaulting to 1 page: {e}")
+                f"Pagination parsing in {Source.SS} failed, defaulting to 1 page: {e}")
 
         return sorted(set(pages))
+
+    async def limited_flat_process(self, *args, **kwargs):
+        async with self.flat_semaphore:
+            await self.process_flat(*args, **kwargs)
 
     async def scrape_page(self, session: aiohttp.ClientSession, original_district: str, district: str, page: int):
         """Scrape a single page and extract flat details asynchronously."""
@@ -95,16 +109,15 @@ class SludinajumuServissParser(BaseParser):
         image_urls = bs.select(IMAGE_SELECTOR)
 
         tasks = []
-        for i, (description, street_info) in enumerate(zip(descriptions, zip(*[iter(streets)] * 7))):
-            img_url = self.get_image_url(image_urls, i)
-            try:
-                tasks.append(asyncio.create_task(self.process_flat(
-                    description, street_info, img_url, district, session)))
-            except Exception as e:
-                logger.error(f"Error processing {Source.SS} flat: {e}")
-                continue
 
-        await asyncio.gather(*tasks)
+        for i, (description, street_info) in enumerate(zip(descriptions, zip(*[iter(streets)] * SS_FLAT_PARAMS_SIZE))):
+            tasks.append(asyncio.create_task(self.limited_flat_process(
+                description, street_info, self.get_image_url(image_urls, i), district, session)))
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, Exception):
+                logger.error(f"Error processing flat in {Source.SS}: {result}")
 
     def build_page_url(self, district: str, page: int | None = None) -> str:
         base = f"https://www.ss.lv/real-estate/flats/{self.original_city_name}/{district}/{self.look_back_arg}/{self.platform_deal_type}/"
@@ -121,13 +134,13 @@ class SludinajumuServissParser(BaseParser):
         try:
             flat.create(self.flat_series)
         except Exception as e:
-            logger.error("Error creating flat: %s", e)
+            logger.error("Error creating flat with id %s: %s", flat.id, e)
             return
 
         try:
             flat.validate()
         except Exception as e:
-            logger.error("Error validating flat: %s", e)
+            logger.error("Error validating flat with id %s: %s", flat.id, e)
             return
 
         # TODO: move this to a separate task that will limit the amount of requests
@@ -178,9 +191,13 @@ class SludinajumuServissParser(BaseParser):
         connector = aiohttp.TCPConnector(
             limit_per_host=1, keepalive_timeout=40)
         async with aiohttp.ClientSession(connector=connector) as session:
-            tasks = [asyncio.create_task(self.scrape_district(session, platform_district_name, internal_district_name))
-                     for platform_district_name, internal_district_name in self.districts.items()]
-            await asyncio.gather(*tasks)
+            tasks = [asyncio.create_task(self.scrape_district(session, original_district, district))
+                     for original_district, district in self.districts.items()]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.error(
+                        f"Error scraping district in {Source.SS}: {result}")
 
     def get_image_url(self, image_urls: ResultSet[Tag], i: int) -> str | None:
         if not image_urls or i >= len(image_urls):
