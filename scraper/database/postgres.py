@@ -11,7 +11,13 @@ class PostgresDb:
 
         # echo=True will print all SQL queries
         self.engine: Engine = create_async_engine(
-            self.url, pool_pre_ping=True, echo=False, pool_use_lifo=True)
+            self.url,
+            pool_pre_ping=True,
+            echo=False,
+            pool_use_lifo=True,
+            pool_recycle=1800,
+            pool_reset_on_return='rollback',
+        )
 
         self.SessionLocal: sessionmaker[AsyncSession] = sessionmaker(
             bind=self.engine,
