@@ -41,10 +41,14 @@ class TelegramBot:
             BotCommand(command="start", description="Uzsākt botu"),
             BotCommand(command="favorites",
                        description="Apskatīt favorītu dzīvokļu sludinājumus"),
-            BotCommand(command="settings",
-                       description="Pielāgojiet filtra iestatījumus"),
+            BotCommand(command="ping", description="Pārbaudīt botu"),
         ]
         await self.bot.set_my_commands(commands)
+
+    async def ping(self, message: types.Message):
+        """Handles the /ping command."""
+        text = "Bots ir aktīvs! ✅"
+        await self.send_text_msg_with_limiter(text, message.from_user.id)
 
     async def handle_start(self, message: types.Message):
         """Handles the /start command."""
