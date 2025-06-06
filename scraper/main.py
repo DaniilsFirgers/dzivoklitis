@@ -3,6 +3,7 @@ import toml
 import asyncio
 import pytz
 from pathlib import Path
+import signal
 
 from scraper.database.postgres import postgres_instance
 from scraper.schemas.shared import DealType
@@ -24,6 +25,7 @@ class FlatsParser(metaclass=SingletonMeta):
         self.tg_rate_limiter = RateLimiterQueue(rate=30, per=1, buffer=0.2)
         self.telegram_bot = TelegramBot(self.tg_rate_limiter)
         self.scheduler = AsyncIOScheduler()
+        self.shutdown_event = asyncio.Event()
 
     def load_config(self):
         config_path = Path("/app/config.toml")
@@ -80,6 +82,9 @@ class FlatsParser(metaclass=SingletonMeta):
 
         loop = asyncio.get_running_loop()
 
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, lambda: self.shutdown_event.set())
+
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
             ss_sell.run(), loop), "cron", hour="9,12,15,18,21", minute=0, name="SS_Sell")
 
@@ -110,15 +115,16 @@ class FlatsParser(metaclass=SingletonMeta):
             logger.info(
                 f"Job {job.id} scheduled to run at {job.next_run_time}")
 
-        try:
-            while True:
-                await asyncio.sleep(1)
-        except KeyboardInterrupt:
-            self.cleanup()
+        await self.shutdown_event.wait()
+        # Keep the event loop running until a shutdown signal is received
+        logger.info("Shutting down the scraper...")
+        await self.cleanup(admin_tg_id)
 
-    async def cleanup(self):
-        self.scheduler.shutdown()
-        await self.telegram_bot.send_text_msg_with_limiter("Performed cleanup")
+    async def cleanup(self, admin_tg_id: str = None):
+        self.scheduler.shutdown(wait=False)
+        await self.tg_rate_limiter.stop()
+        if admin_tg_id is not None:
+            await self.telegram_bot.send_text_msg_with_limiter("Performed cleanup", admin_tg_id)
 
 
 if __name__ == "__main__":

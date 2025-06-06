@@ -19,3 +19,4 @@ asyncpg==0.30.0
 alembic==1.14.1
 GeoAlchemy2==0.17.0
 pyvips==2.2.3
+JSON-log-formatter==1.1.1
