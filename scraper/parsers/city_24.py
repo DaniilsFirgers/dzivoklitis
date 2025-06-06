@@ -23,7 +23,8 @@ class City24Parser(BaseParser):
         self.telegram_bot = telegram_bot
         self.user_agent = UserAgent()
         self.items_per_page = 25
-        self.semaphore = asyncio.Semaphore(4)
+        self.fetch_semaphore = asyncio.Semaphore(4)
+        self.flat_semaphore = asyncio.Semaphore(8)
 
     async def scrape(self) -> None:
         """Scrape flats from City24.lv asynchronously"""
@@ -34,7 +35,7 @@ class City24Parser(BaseParser):
 
     async def scrape_city(self, session: aiohttp.ClientSession):
         """Scrape the entire city asynchronously, handling pagination."""
-        async with self.semaphore:
+        async with self.fetch_semaphore:
             url = "https://api.city24.lv/lv_LV/search/realties"
             page = 1
 
@@ -63,19 +64,24 @@ class City24Parser(BaseParser):
                             continue
 
                         flats: List[Flat] = await response.json()
+                        print(
+                            f"Scraping {len(flats)} flats from {self.original_city_code} on page {page}")
 
                         if not flats:
                             break
 
-                        for flat in flats:
-                            try:
-                                await self.process_flat(flat, session)
-                            except Exception as e:
+                        results = await asyncio.gather(
+                            *[self.process_flat_semaphore(flat, session) for flat in flats]
+                        )
+
+                        for result in results:
+                            if isinstance(result, Exception):
                                 logger.error(
-                                    f"Error processing flat: {e}")
-                                continue
+                                    f"Error processing flat in {Source.CITY_24}: {result}")
 
                         if len(flats) < self.items_per_page:
+                            logger.info(
+                                f"Finished scraping {self.original_city_code} on page {page}")
                             break
 
                 except (aiohttp.ClientError, asyncio.TimeoutError) as e:
@@ -84,6 +90,15 @@ class City24Parser(BaseParser):
                     break
 
                 page += 1
+
+    async def process_flat_semaphore(self, flat_data: Flat, session: aiohttp.ClientSession):
+        """Process each flat with a semaphore to limit concurrency."""
+        async with self.flat_semaphore:
+            try:
+                await self.process_flat(flat_data, session)
+            except Exception as e:
+                logger.error(
+                    f"Error processing flat with semaphore in {Source.CITY_24}: {e}")
 
     async def process_flat(self, flat_data: Flat, session: aiohttp.ClientSession):
         """Process and validate each flat"""
@@ -116,14 +131,16 @@ class City24Parser(BaseParser):
         try:
             await upsert_flat(flat_orm, flat.price)
         except Exception as e:
-            logger.error(e)
+            logger.error("Failed to upsert flat", extra={
+                "source": Source.CITY_24, "error": str(e), "flat_id": flat.id})
             return
 
         try:
             subscribers = await get_matching_filters_tg_user_ids(
                 self.city_name, district_name, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
         except Exception as e:
-            logger.error(e)
+            logger.error("Failed to get subscribers", extra={
+                         "source": Source.CITY_24, "error": str(e)})
             return
 
         for subscriber in subscribers:
@@ -138,12 +155,12 @@ class City24Parser(BaseParser):
 
     def get_district_name(self, flat: Flat) -> str:
         """Get district name from district id"""
-        if flat["address"]["district"] is None:
+        try:
+            district = flat.get("address", {}).get("district")
+            if not district or "id" not in district:
+                return UNKNOWN
+            district_id = str(district["id"])
+            return self.districts.get(district_id, UNKNOWN)
+        except Exception as e:
+            logger.error(f"Error getting district name: {e}")
             return UNKNOWN
-        original_district_id = str(flat["address"]["district"]["id"])
-        district_name = self.districts.get(original_district_id)
-        if district_name is None:
-            logger.warning(
-                f"Cannot map district with external id {original_district_id}")
-            return UNKNOWN
-        return district_name
