@@ -32,6 +32,12 @@ class RateLimiterQueue:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._worker())
 
+    def stop(self):
+        """Stops the rate limiter."""
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
     async def add_request(self, request: Callable[[], asyncio.Future]):
         """
         Adds a request function to the queue.
