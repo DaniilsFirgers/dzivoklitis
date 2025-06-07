@@ -82,6 +82,9 @@ class FlatsParser(metaclass=SingletonMeta):
 
         loop = asyncio.get_running_loop()
 
+        # experiment with load
+        await asyncio.gather(ss_sell.run())
+
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, lambda: self.shutdown_event.set())
 
