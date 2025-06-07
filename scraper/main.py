@@ -82,9 +82,6 @@ class FlatsParser(metaclass=SingletonMeta):
 
         loop = asyncio.get_running_loop()
 
-        # experiment with load
-        await asyncio.gather(ss_sell.run())
-
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, lambda: self.shutdown_event.set())
 
@@ -121,13 +118,12 @@ class FlatsParser(metaclass=SingletonMeta):
         await self.shutdown_event.wait()
         # Keep the event loop running until a shutdown signal is received
         logger.info("Shutting down the scraper...")
-        await self.cleanup(admin_tg_id)
+        await self.cleanup()
 
-    async def cleanup(self, admin_tg_id: str = None):
+    async def cleanup(self):
         self.scheduler.shutdown(wait=False)
         await self.tg_rate_limiter.stop()
-        if admin_tg_id is not None:
-            await self.telegram_bot.send_text_msg_with_limiter("Performed cleanup", admin_tg_id)
+        logger.info("FlatsParser shutdown complete.")
 
 
 if __name__ == "__main__":
