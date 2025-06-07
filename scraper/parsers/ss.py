@@ -68,7 +68,8 @@ class SludinajumuServissParser(BaseParser):
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):
-                logger.error(f"Error processing page in {Source.SS}: {result}")
+                logger.error(
+                    f"Error processing page in {self.source}: {result}")
 
     def extract_page_numbers(self, soup: BeautifulSoup) -> list[int]:
         """Extracts pagination page numbers from a BeautifulSoup object safely."""
@@ -86,7 +87,7 @@ class SludinajumuServissParser(BaseParser):
                     pages.append(int(text))
         except Exception as e:
             logger.warning(
-                f"Pagination parsing in {Source.SS} failed, defaulting to 1 page: {e}")
+                f"Pagination parsing in {self.source} failed, defaulting to 1 page: {e}")
 
         return sorted(set(pages))
 
@@ -117,7 +118,8 @@ class SludinajumuServissParser(BaseParser):
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):
-                logger.error(f"Error processing flat in {Source.SS}: {result}")
+                logger.error(
+                    f"Error processing flat in {self.source}: {result}")
 
     def build_page_url(self, district: str, page: int | None = None) -> str:
         base = f"https://www.ss.lv/real-estate/flats/{self.original_city_name}/{district}/{self.look_back_arg}/{self.platform_deal_type}/"
@@ -153,7 +155,7 @@ class SludinajumuServissParser(BaseParser):
         # Two options here
         # 1. existing_price is none -> flat is new
         # 2. existing_price is not none -> flat is existing, but need to check if price has changed
-
+        matched_price = None
         if existing_flat:
             matched_price = find_flat_price(flat.price, existing_flat.prices)
             if matched_price:
@@ -167,14 +169,16 @@ class SludinajumuServissParser(BaseParser):
         try:
             await upsert_flat(flat_orm, flat.price)
         except Exception as e:
-            logger.error(e)
+            logger.error("Failed to upsert flat", extra={
+                "source": self.source, "error": str(e), "flat_id": flat.id})
             return
 
         try:
             subscribers = await get_matching_filters_tg_user_ids(
                 self.city_name, district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
         except Exception as e:
-            logger.error(e)
+            logger.error("Failed to get subscribers", extra={
+                "source": self.source, "error": str(e), "flat_id": flat.id})
             return
 
         for subscriber in subscribers:
@@ -184,7 +188,8 @@ class SludinajumuServissParser(BaseParser):
                 elif existing_flat is not None and matched_price is None:
                     await self.telegram_bot.send_flat_update_msg_with_limiter(flat, existing_flat.prices, tg_user_id=subscriber)
             except Exception as e:
-                logger.error(e)
+                logger.error("Error send message to subscriber", extra={
+                    "source": self.source, "error": str(e), "flat_id": flat.id, "subscriber": subscriber})
                 continue
 
     async def scrape(self) -> None:
