@@ -19,12 +19,14 @@ services:
       - ./logs:/var/log/app
       - ./migrations:/app/scraper/database/alembic/versions
 
-    command: >
-      sh -c "cd /app/scraper && python3.10 -u main.py"
-    # command: >
-    #   sh -c "cd /app/scraper/database && 
-    #   alembic stamp head && alembic revision --autogenerate -m 'Generated migration' && alembic upgrade head; 
-    #   cd /app/scraper && python3.10 -u main.py"
+    # command: ["/bin/sh", "-c", "\
+    #   cd /app/scraper/database && \
+    #   alembic stamp head && \
+    #   alembic revision --autogenerate -m 'Generated migration' && \
+    #   alembic upgrade head && \
+    #   cd /app/scraper && \
+    #   exec python3.10 -u main.py"]
+
 
     networks:
       - dzivoklitis
