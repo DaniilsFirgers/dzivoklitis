@@ -25,8 +25,8 @@ class Flat():
     price: Optional[int] = None
     rooms: Optional[int] = None
     city: Optional[str] = None
-    street: Optional[str] = UNKNOWN
-    series: Optional[str] = UNKNOWN
+    street: str = UNKNOWN
+    series: str = UNKNOWN
     area: Optional[float] = None
     floor: Optional[int] = None
     floors_total: Optional[int] = None
@@ -35,7 +35,7 @@ class Flat():
     latitude: Optional[float] = 0
     longitude: Optional[float] = 0
     image_data: Optional[bytes] = b""
-    created_at: Optional[datetime] = datetime.now().astimezone(ZoneInfo("UTC"))
+    created_at: datetime = datetime.now().astimezone(ZoneInfo("UTC"))
 
     def create(self):
         pass
@@ -154,5 +154,6 @@ class Flat():
                              flat.area) if last_update else 0,
             latitude=0,  # currently we dont care about coordinates
             longitude=0,  # currently we dont care about coordinates
-            image_data=flat.image_data
+            image_data=flat.image_data,
+            created_at=flat.created_at
         )
