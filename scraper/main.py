@@ -109,6 +109,10 @@ class FlatsParser(metaclass=SingletonMeta):
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
             varianti_rent.run(), loop), "cron", hour="9,12,15,18,21", minute=21, name="Varianti_Rent")
 
+        # Ping users
+        self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
+            self.telegram_bot.ping_users(), loop), "cron", hour="22", minute=0, name="Ping_Users")
+
         self.scheduler.start()
 
         for job in self.scheduler.get_jobs():

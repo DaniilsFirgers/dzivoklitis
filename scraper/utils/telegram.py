@@ -8,8 +8,9 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import BufferedInputFile
 from aiogram.filters import Command
 from aiogram.types import BotCommand
-from scraper.database.crud import add_favorite, remove_favorite, get_favourites
+from scraper.database.crud import add_favorite, get_users, remove_favorite, get_favourites
 from scraper.database.models.price import Price
+from scraper.database.models.user import User
 from scraper.parsers.flat.base import Flat
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
@@ -35,6 +36,7 @@ class TelegramBot:
         self.dp.message.register(
             self.send_favorites, Command("favorites"))
         self.dp.message.register(self.handle_start, Command("start"))
+        self.dp.message.register(self.ping, Command("ping"))
 
     async def set_bot_commands(self):
         commands = [
@@ -54,6 +56,17 @@ class TelegramBot:
         """Handles the /start command."""
         text = "Sveiki! Esmu bots, kas jums palīdzēs saņemt nekustamā īpašuma sludinājumu paziņojumus un sekot līdzi cenu izmaiņām!"
         await self.send_text_msg_with_limiter(text, message.from_user.id)
+
+    async def ping_users(self):
+        """Sends a ping message to all users."""
+        users = await get_users()
+        for user in users:
+            try:
+                await self.send_text_msg_with_limiter(
+                    "Bots ir aktīvs! ✅", user.tg_user_id)
+            except Exception as e:
+                logger.error(
+                    f"Error sending ping to user {user.tg_user_id}: {e}")
 
     async def handle_add_to_favorites(self, call: types.CallbackQuery):
         """Handles adding a flat to favorites."""
