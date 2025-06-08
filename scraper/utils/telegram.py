@@ -1,7 +1,7 @@
 from enum import Enum
 import os
 import asyncio
-from datetime import datetime
+from datetime import timedelta
 from typing import List
 
 from aiogram import Bot, Dispatcher, types, F
@@ -186,14 +186,23 @@ class TelegramBot:
             )
 
     def flat_update_to_msg(self, flat: Flat, prices_info: List[Price]) -> str:
-        prices_info = sorted(
+        """Generates the message text for a flat update."""
+        prices_info: List[Price] = sorted(
             prices_info, key=lambda x: x.updated_at, reverse=False)
+
         last_price = prices_info[len(
             prices_info) - 1].price if prices_info else flat.price
+        earliest_flat_add = prices_info[0] if prices_info else None
+
+        add_timedelta: timedelta = (
+            flat.created_at - earliest_flat_add.updated_at)
+
+        total_price_change = (
+            (flat.price - earliest_flat_add.price) / earliest_flat_add.price) * 100 if earliest_flat_add else 0
 
         msg_title = "🎉 Cenas kritums!" if last_price > flat.price else "😢 Cenas pieaugums!"
 
-        price_history_text = ""
+        price_history = ""
 
         prev_price = None
         for price_info in prices_info:
@@ -207,7 +216,7 @@ class TelegramBot:
                 arrow = "🔽" if price_change < 0 else "🔼"
                 line = f"    <i>{date}</i>: {price_info.price}€ ({arrow} {abs(price_change):.2f}%)\n"
 
-            price_history_text = line + price_history_text
+            price_history = line + price_history
             prev_price = price_info.price
 
         if prev_price:
@@ -215,14 +224,14 @@ class TelegramBot:
             price_change = ((flat.price - prev_price) / prev_price) * 100
             arrow = "🔽" if price_change < 0 else "🔼"
             current_price_line = f"    <i>{date}</i>: {flat.price}€ ({arrow} {abs(price_change):.2f}%)\n"
-            price_history_text = current_price_line + price_history_text
+            price_history = current_price_line + price_history
 
         else:
             date = flat.created_at.strftime("%d.%m.%Y")
             current_price_line = f"    <i>{date}</i>: {flat.price}€\n"
-            price_history_text = current_price_line + price_history_text
+            price_history = current_price_line + price_history
 
-        price_history_text = "<b>Cenu vēsture: </b>\n" + price_history_text
+        price_history = "<b>Cenu vēsture: </b>\n" + price_history
 
         text = (
             f"<b>{msg_title}</b>\n"
@@ -237,7 +246,9 @@ class TelegramBot:
             f"<b>Stāvs</b>: {flat.floor}/{flat.floors_total}\n"
             f"<b>Cena €/m²</b>: {flat.price_per_m2}\n"
             f"<b>Cena €</b>: {flat.price}\n"
-            f"{price_history_text}"
+            f"<b>Dzīvoklis tirgojas</b>: {add_timedelta.days} dienas\n"
+            f"<b>Kopējā cenu izmaiņa</b>: {total_price_change:.2f}%\n"
+            f"{price_history}"
         )
         return text
 
