@@ -4,11 +4,7 @@ from sqlalchemy.orm import joinedload
 from sqlalchemy import cast
 from sqlalchemy.dialects.postgresql import NUMRANGE
 
-from scraper.database.models.flat import Flat
-from scraper.database.models.price import Price
-from scraper.database.models.favorite import Favourite
-from scraper.database.models.user import User
-from scraper.database.models.filter import Filter
+from shared_models import User, Price, Favourite, Flat, Filter
 from scraper.database.postgres import postgres_instance
 from scraper.schemas.shared import DealType
 

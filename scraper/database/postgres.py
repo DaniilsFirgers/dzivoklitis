@@ -1,8 +1,9 @@
 import os
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.engine import Engine
+from shared_models.base import Base
+from shared_models import User, Price, Favourite, Flat, Filter
 
 
 class PostgresDb:
@@ -26,7 +27,7 @@ class PostgresDb:
             autoflush=False
         )
 
-        self.Base = declarative_base()
+        self.Base = Base
 
     def _get_db_url(self):
         host: str = os.getenv("POSTGRES_HOST", "localhost")

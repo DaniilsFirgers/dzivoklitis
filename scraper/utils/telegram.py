@@ -9,8 +9,7 @@ from aiogram.types import BufferedInputFile
 from aiogram.filters import Command
 from aiogram.types import BotCommand
 from scraper.database.crud import add_favorite, get_users, remove_favorite, get_favourites
-from scraper.database.models.price import Price
-from scraper.database.models.user import User
+from shared_models import Price
 from scraper.parsers.flat.base import Flat
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
