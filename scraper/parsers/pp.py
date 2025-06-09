@@ -1,5 +1,3 @@
-
-import asyncio
 from typing import List
 import aiohttp
 from fake_useragent import UserAgent
