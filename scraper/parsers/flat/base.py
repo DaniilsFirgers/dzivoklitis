@@ -11,8 +11,7 @@ from fake_useragent import UserAgent
 from scraper.parsers.base import UNKNOWN
 from scraper.schemas.shared import Coordinates
 from scraper.utils.logger import logger
-from scraper.database.models.flat import Flat as FlatORM
-from scraper.database.models.price import Price
+from shared_models import Price, Flat as FlatORM
 
 
 @dataclass
