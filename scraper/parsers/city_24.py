@@ -23,6 +23,7 @@ class City24Parser(BaseParser):
         self.telegram_bot = telegram_bot
         self.user_agent = UserAgent()
         self.items_per_page = 25
+        self.max_consecutive_errors = 5
         self.fetch_semaphore = asyncio.Semaphore(4)
         self.flat_semaphore = asyncio.Semaphore(8)
 
@@ -38,6 +39,7 @@ class City24Parser(BaseParser):
         async with self.fetch_semaphore:
             url = "https://api.city24.lv/lv_LV/search/realties"
             page = 1
+            error_count = 0
 
             while True:
                 params = {
@@ -59,14 +61,19 @@ class City24Parser(BaseParser):
                     async with session.get(url, params=params, headers=headers, timeout=10) as response:
                         if response.status != 200:
                             logger.error(
-                                f"Request failed with status code {response.status}")
+                                f"Request to {self.source} failed with status code {response.status}")
+                            if error_count >= self.max_consecutive_errors:
+                                logger.error(
+                                    f"Too many consecutive errors ({error_count}). Stopping scraping.")
+                                break
+
                             page += 1
+                            await asyncio.sleep(1)
                             continue
 
-                        flats: List[Flat] = await response.json()
-                        print(
-                            f"Scraping {len(flats)} flats from {self.original_city_code} on page {page}")
+                        error_count = 0  # Reset error count on success
 
+                        flats: List[Flat] = await response.json()
                         if not flats:
                             break
 
@@ -87,9 +94,15 @@ class City24Parser(BaseParser):
                 except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                     logger.error(
                         f"Error fetching data for {self.original_city_code} on page {page}: {e}")
-                    break
+                    error_count += 1
+                    if error_count >= self.max_consecutive_errors:
+                        logger.error(
+                            f"Too many consecutive errors ({error_count}). Stopping scraping.")
+                        break
 
                 page += 1
+                # Rate limit to avoid overwhelming the server
+                await asyncio.sleep(1)
 
     async def process_flat_semaphore(self, flat_data: Flat, session: aiohttp.ClientSession):
         """Process each flat with a semaphore to limit concurrency."""
