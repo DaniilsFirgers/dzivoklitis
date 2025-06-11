@@ -62,6 +62,7 @@ class City24Parser(BaseParser):
                         if response.status != 200:
                             logger.error(
                                 f"Request to {self.source} failed with status code {response.status}")
+                            error_count += 1
                             if error_count >= self.max_consecutive_errors:
                                 logger.error(
                                     f"Too many consecutive errors ({error_count}). Stopping scraping.")
