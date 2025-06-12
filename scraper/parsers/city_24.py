@@ -1,7 +1,6 @@
-
 import asyncio
+import cloudscraper
 from typing import List
-import aiohttp
 from fake_useragent import UserAgent
 
 from scraper.schemas.shared import DealType
@@ -13,6 +12,7 @@ from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.schemas.city_24 import Flat
 from scraper.utils.logger import logger
 from scraper.utils.meta import find_flat_price, get_start_of_day
+from urllib.parse import urlencode
 
 
 class City24Parser(BaseParser):
@@ -24,98 +24,80 @@ class City24Parser(BaseParser):
         self.user_agent = UserAgent()
         self.items_per_page = 25
         self.max_consecutive_errors = 5
-        self.fetch_semaphore = asyncio.Semaphore(4)
-        self.flat_semaphore = asyncio.Semaphore(8)
+        self.scraper = cloudscraper.create_scraper(disableCloudflareV1=True)
+
+    def build_headers(self):
+        headers = {
+            "User-Agent": self.user_agent.random,
+            "Accept-Encoding": "gzip, deflate, br, zstd",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": "https://www.city24.lv/",
+            "Origin": "https://www.city24.lv",
+            "Connection": "keep-alive",
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+        }
+        return headers
 
     async def scrape(self) -> None:
-        """Scrape flats from City24.lv asynchronously"""
-        connector = aiohttp.TCPConnector(
-            limit_per_host=2, keepalive_timeout=30)
-        async with aiohttp.ClientSession(connector=connector) as session:
-            await self.scrape_city(session)
+        """Synchronous scrape of flats from City24.lv"""
+        await self.scrape_city()
 
-    async def scrape_city(self, session: aiohttp.ClientSession):
-        """Scrape the entire city asynchronously, handling pagination."""
-        async with self.fetch_semaphore:
-            url = "https://api.city24.lv/lv_LV/search/realties"
-            page = 1
-            error_count = 0
+    async def scrape_city(self) -> None:
+        page = 1
+        error_count = 0
 
-            while True:
-                params = {
-                    "address[city]": self.original_city_code,
-                    "tsType": self.platform_deal_type,
-                    "unitType": "Apartment",
-                    "itemsPerPage": self.items_per_page,
-                    "page": page,
-                    "datePublished[gte]": get_start_of_day(),
-                }
+        while True:
+            params = {
+                "address[city]": self.original_city_code,
+                "tsType": self.platform_deal_type,
+                "unitType": "Apartment",
+                "itemsPerPage": self.items_per_page,
+                "page": page,
+                "datePublished[gte]": get_start_of_day(),
+            }
 
-                headers = {
-                    "User-Agent": self.user_agent.random,
-                    "Accept-Encoding": "gzip, deflate, br, zstd",
-                    "Accept-Language": "en-US,en;q=0.9",
-                }
+            url = f"https://api.city24.lv/lv_LV/search/realties?{urlencode(params)}"
+            headers = self.build_headers()
 
-                try:
-                    async with session.get(url, params=params, headers=headers, timeout=10) as response:
-                        if response.status != 200:
-                            logger.error(
-                                f"Request to {self.source} failed with status code {response.status}")
-                            error_count += 1
-                            if error_count >= self.max_consecutive_errors:
-                                logger.error(
-                                    f"Too many consecutive errors ({error_count}). Stopping scraping.")
-                                break
+            try:
+                # Use asyncio.to_thread to not block event loop
+                response = await asyncio.to_thread(self.scraper.get, url, headers=headers, timeout=10)
 
-                            page += 1
-                            await asyncio.sleep(1)
-                            continue
-
-                        error_count = 0  # Reset error count on success
-
-                        flats: List[Flat] = await response.json()
-                        if not flats:
-                            break
-
-                        results = await asyncio.gather(
-                            *[self.process_flat_semaphore(flat, session) for flat in flats]
-                        )
-
-                        for result in results:
-                            if isinstance(result, Exception):
-                                logger.error(
-                                    f"Error processing flat in {Source.CITY_24}: {result}")
-
-                        if len(flats) < self.items_per_page:
-                            logger.info(
-                                f"Finished scraping {self.original_city_code} on page {page}")
-                            break
-
-                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                if response.status_code != 200:
                     logger.error(
-                        f"Error fetching data for {self.original_city_code} on page {page}: {e}")
+                        f"Request failed with status code {response.status_code}")
                     error_count += 1
                     if error_count >= self.max_consecutive_errors:
-                        logger.error(
-                            f"Too many consecutive errors ({error_count}). Stopping scraping.")
+                        logger.error(f"Too many consecutive errors. Stopping.")
                         break
+                    page += 1
+                    continue
 
-                page += 1
-                # Rate limit to avoid overwhelming the server
-                await asyncio.sleep(1)
+                error_count = 0  # Reset on success
 
-    async def process_flat_semaphore(self, flat_data: Flat, session: aiohttp.ClientSession):
-        """Process each flat with a semaphore to limit concurrency."""
-        async with self.flat_semaphore:
-            try:
-                await self.process_flat(flat_data, session)
+                flats: List[Flat] = response.json()
+                if not flats:
+                    break
+
+                await asyncio.gather(*[self.process_flat(flat_data) for flat_data in flats])
+
+                if len(flats) < self.items_per_page:
+                    logger.info(
+                        f"Completed scraping {self.original_city_code} at page {page}")
+                    break
+
             except Exception as e:
-                logger.error(
-                    f"Error processing flat with semaphore in {Source.CITY_24}: {e}")
+                logger.error(f"Error fetching page {page}: {e}")
+                error_count += 1
+                if error_count >= self.max_consecutive_errors:
+                    logger.error(f"Too many consecutive errors. Stopping.")
+                    break
 
-    async def process_flat(self, flat_data: Flat, session: aiohttp.ClientSession):
-        """Process and validate each flat"""
+            page += 1
+            await asyncio.sleep(1)
+
+    async def process_flat(self, flat_data: Flat) -> None:
         district_name = self.get_district_name(flat_data)
         flat = City24_Flat(district_name, self.deal_type,
                            flat_data, self.city_name)
@@ -127,7 +109,10 @@ class City24Parser(BaseParser):
             return
 
         img_url = flat.format_img_url()
-        flat.image_data = await flat.download_img(img_url, session)
+        try:
+            flat.image_data = await flat.download_img(img_url, self.scraper)
+        except Exception as e:
+            logger.error(e)
 
         try:
             existing_flat = await get_flat(flat.id)
@@ -146,7 +131,7 @@ class City24Parser(BaseParser):
             await upsert_flat(flat_orm, flat.price)
         except Exception as e:
             logger.error("Failed to upsert flat", extra={
-                "source": Source.CITY_24, "error": str(e), "flat_id": flat.id})
+                "source": self.source.name, "error": str(e), "flat_id": flat.id})
             return
 
         try:
@@ -154,7 +139,7 @@ class City24Parser(BaseParser):
                 self.city_name, district_name, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
         except Exception as e:
             logger.error("Failed to get subscribers", extra={
-                         "source": Source.CITY_24, "error": str(e)})
+                         "source": self.source.name, "error": str(e)})
             return
 
         for subscriber in subscribers:

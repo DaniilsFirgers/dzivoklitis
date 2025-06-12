@@ -1,4 +1,8 @@
+import asyncio
 from typing import Dict
+from cloudscraper import CloudScraper
+from fake_useragent import UserAgent
+import pyvips
 
 from scraper.parsers.base import UNKNOWN
 from scraper.parsers.flat.base import Flat
@@ -78,3 +82,37 @@ class City24_Flat(Flat):
             return f"https://www.city24.lv/real-estate/apartments-for-rent/riga/{id}"
 
         return f"https://www.city24.lv/real-estate/apartments-for-sale/riga/{id}"
+
+    async def download_img(self, img_url: str, scraper: CloudScraper) -> bytes:
+        if not img_url:
+            return None
+
+        headers = {
+            "User-Agent": UserAgent().random,
+            "Accept-Encoding": "gzip, deflate, br, zstd",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": "https://www.city24.lv/",
+            "Origin": "https://www.city24.lv",
+            "Connection": "keep-alive",
+        }
+
+        response = await asyncio.to_thread(
+            scraper.get,
+            img_url,
+            headers=headers,
+            timeout=10,
+            stream=True
+        )
+
+        if response.status_code != 200:
+            raise ValueError(
+                f"Failed to download image from {img_url}, status code: {response.status_code}")
+
+        img_data = response.content
+
+        # Image processing remains sync-safe
+        image = pyvips.Image.new_from_buffer(img_data, "")
+        image = image.thumbnail_image(303)
+        resized_image_file = image.write_to_buffer(".jpg")
+
+        return resized_image_file
