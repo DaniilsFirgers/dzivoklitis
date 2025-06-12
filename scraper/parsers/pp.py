@@ -39,12 +39,12 @@ class PardosanasPortalsParser(BaseParser):
                 should_stop = await self.fetch_process_page(session, page)
                 if should_stop:
                     logger.info(
-                        f"Stopping scraping {self.source} for {self.deal_type} on page {page} due to end condition."
+                        f"Stopping scraping {self.source.name} for {self.deal_type.name} on page {page} due to end condition."
                     )
                     break
             except Exception as e:
                 logger.error(
-                    f"Request to {self.source} failed on page {page} with error: {e}")
+                    f"Request to {self.source.name} failed on page {page} with error: {e}")
             page += 1
 
     async def fetch_process_page(self, session: aiohttp.ClientSession, page: int) -> bool:
@@ -53,14 +53,14 @@ class PardosanasPortalsParser(BaseParser):
             data = await self.fetch_page(session, page)
             if not data or not data["content"]["data"]:
                 logger.warning(
-                    f"No data found for {self.source} on page {page}, stopping")
+                    f"No data found for {self.source.name} on page {page}, stopping")
                 return True
             should_stop = await self.process_flats(data, session)
             if should_stop:
                 return True
         except Exception as e:
             logger.error(
-                f"Request to {self.source} failed with error {e}")
+                f"Request to {self.source.name} failed with error {e}")
             return False
 
     async def fetch_page(self, session: aiohttp.ClientSession, page: int) -> City24ResFlatsDict:

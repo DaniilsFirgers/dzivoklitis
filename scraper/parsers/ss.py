@@ -69,7 +69,7 @@ class SludinajumuServissParser(BaseParser):
         for result in results:
             if isinstance(result, Exception):
                 logger.error(
-                    f"Error processing page in {self.source}: {result}")
+                    f"Error processing page in {self.source.name}: {result}")
 
     def extract_page_numbers(self, soup: BeautifulSoup) -> list[int]:
         """Extracts pagination page numbers from a BeautifulSoup object safely."""
@@ -87,7 +87,7 @@ class SludinajumuServissParser(BaseParser):
                     pages.append(int(text))
         except Exception as e:
             logger.warning(
-                f"Pagination parsing in {self.source} failed, defaulting to 1 page: {e}")
+                f"Pagination parsing in {self.source.name} failed, defaulting to 1 page: {e}")
 
         return sorted(set(pages))
 
@@ -119,7 +119,7 @@ class SludinajumuServissParser(BaseParser):
         for result in results:
             if isinstance(result, Exception):
                 logger.error(
-                    f"Error processing flat in {self.source}: {result}")
+                    f"Error processing flat in {self.source.name}: {result}")
 
     def build_page_url(self, district: str, page: int | None = None) -> str:
         base = f"https://www.ss.lv/real-estate/flats/{self.original_city_name}/{district}/{self.look_back_arg}/{self.platform_deal_type}/"
@@ -160,7 +160,7 @@ class SludinajumuServissParser(BaseParser):
             matched_price = find_flat_price(flat.price, existing_flat.prices)
             if matched_price:
                 logger.info(
-                    f"Flat {flat.id} already exists with price {matched_price}. Skipping.")
+                    f"Flat with id {flat.id} and price {matched_price.price} aleady exists in the db. Skipping.")
                 return
 
         flat.image_data = await flat.download_img(img_url, session)
@@ -170,7 +170,7 @@ class SludinajumuServissParser(BaseParser):
             await upsert_flat(flat_orm, flat.price)
         except Exception as e:
             logger.error("Failed to upsert flat", extra={
-                "source": self.source, "error": str(e), "flat_id": flat.id})
+                "source": self.source.name, "error": str(e), "flat_id": flat.id})
             return
 
         try:
@@ -178,7 +178,7 @@ class SludinajumuServissParser(BaseParser):
                 self.city_name, district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
         except Exception as e:
             logger.error("Failed to get subscribers", extra={
-                "source": self.source, "error": str(e), "flat_id": flat.id})
+                "source": self.source.name, "error": str(e), "flat_id": flat.id})
             return
 
         for subscriber in subscribers:
@@ -189,7 +189,7 @@ class SludinajumuServissParser(BaseParser):
                     await self.telegram_bot.send_flat_update_msg_with_limiter(flat, existing_flat.prices, tg_user_id=subscriber)
             except Exception as e:
                 logger.error("Error send message to subscriber", extra={
-                    "source": self.source, "error": str(e), "flat_id": flat.id, "subscriber": subscriber})
+                    "source": self.source.name, "error": str(e), "flat_id": flat.id, "subscriber": subscriber})
                 continue
 
     async def scrape(self) -> None:
@@ -202,7 +202,7 @@ class SludinajumuServissParser(BaseParser):
             for result in results:
                 if isinstance(result, Exception):
                     logger.error(
-                        f"Error scraping district in {Source.SS}: {result}")
+                        f"Error scraping district in {self.source.name}: {result}")
 
     def get_image_url(self, image_urls: ResultSet[Tag], i: int) -> str | None:
         if not image_urls or i >= len(image_urls):
