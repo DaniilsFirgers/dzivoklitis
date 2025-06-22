@@ -143,7 +143,6 @@ class PardosanasPortalsParser(BaseParser):
         if not existing_flat:
             await self.telegram_bot.notify_subscribers(flat, subscribers)
         elif matched_price is None:
-            print("price update!!!!!!!!!!!!!!!!!!!!!!!!!!!")
             try:
                 updated_flat_model = flat.from_orm(updated_flat)
             except Exception as e:
