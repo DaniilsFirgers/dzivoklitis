@@ -1,4 +1,4 @@
-from typing import List, TypedDict
+from typing_extensions import TypedDict, List
 
 
 class Image(TypedDict):
