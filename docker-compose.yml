@@ -1,4 +1,3 @@
-version: '3.8'
 
 services:
   dzivoklitis-pooler:
@@ -18,6 +17,9 @@ services:
       - ./configs/settings.json:/app/settings.json
       - ./logs:/var/log/app
       - ./migrations:/app/scraper/database/alembic/versions
+      - ./packages/shared_models:/app/packages/shared_models
+      - ./scraper:/app/scraper
+
 
     # command: ["/bin/sh", "-c", "\
     #   cd /app/scraper/database && \
@@ -26,8 +28,6 @@ services:
     #   alembic upgrade head && \
     #   cd /app/scraper && \
     #   exec python3.10 -u main.py"]
-
-
     networks:
       - dzivoklitis
 
