@@ -111,7 +111,8 @@ class TelegramBot:
         await self.send_text_msg_with_limiter(text, message.from_user.id)
         for counter, favorite in enumerate(favorites, start=1):
             flat = FlatModel.from_orm(favorite)
-            await self.send_flat_msg_with_limiter(flat, MessageType.FAVOURITES, message.from_user.id, counter)
+            await self.send_flat_update_msg_with_limiter(
+                flat, favorite.prices, message.from_user.id)
 
     async def send_flat_msg_with_limiter(self, flat: FlatModel, type: MessageType, tg_user_id: int, counter: str = None):
         """Puts a flat message into the rate limiter queue."""
@@ -218,7 +219,7 @@ class TelegramBot:
         if previous_price:
             msg_title = "🎉 Cenas kritums!" if latest_price < previous_price else "😢 Cenas pieaugums!"
         else:
-            msg_title = "ℹ️ Jauns dzīvoklis!"
+            msg_title = None
 
         price_history_lines = []
 
@@ -243,7 +244,6 @@ class TelegramBot:
             "\n".join(reversed(price_history_lines))
 
         text = (
-            f"<b>{msg_title}</b>\n"
             f"<b>Avots</b>: {flat.source.value}\n"
             f"<b>Darījums</b>: {flat.deal_type}\n"
             f"<b>Pilsēta</b>: {flat.city}\n"
@@ -259,6 +259,9 @@ class TelegramBot:
             f"<b>Kopējā cenu izmaiņa</b>: {total_price_change:.2f}%\n"
             f"{price_history_text}"
         )
+
+        if msg_title:
+            text = f"<b>{msg_title}</b>\n" + text
 
         return text
 
