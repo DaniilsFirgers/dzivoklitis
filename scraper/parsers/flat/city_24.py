@@ -1,5 +1,5 @@
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Dict
+from typing import Dict, Optional
 
 
 from scraper.parsers.base import UNKNOWN
@@ -12,7 +12,7 @@ from scraper.utils.meta import convert_dt_to_utc, safe_decimal, safe_int
 
 class City24_Flat(FlatModel):
     # Extra non-validated attributes (optional)
-    flat: City24Flat
+    flat: Optional[City24Flat] = None
     city: str
 
     @classmethod
@@ -107,6 +107,8 @@ class City24_Flat(FlatModel):
             return Coordinates(latitude=0.0, longitude=0.0)
 
     def get_img_url(self) -> str:
+        if self.flat is None:
+            raise ValueError("Flat data is not set")
         if self.flat["main_image"] is None:
             raise ValueError(
                 f"Main image is missing for flat {self.id} in {self.source.value} scraper")
