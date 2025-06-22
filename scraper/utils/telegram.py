@@ -11,6 +11,7 @@ from scraper.database.crud import add_favorite, get_users, remove_favorite, get_
 from scraper.parsers.flat.base import FlatModel
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
+from shared_models.price import Price
 
 
 class MessageType(Enum):
