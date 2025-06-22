@@ -46,3 +46,18 @@ class Flat(Base):
         CheckConstraint("floors_total > 0", name="floors_total_check"),
         CheckConstraint("floor > 0", name="floor_check"),
     )
+
+    def __str__(self):
+        return (
+            f" Flat {self.flat_id}: \n"
+            f" - {self.rooms} rooms, {self.area}m²\n"
+            f" - {self.price if hasattr(self, 'price') else 'no price'}€, {self.street}, {self.city}\n"
+            f" - (Floor {self.floor}/{self.floors_total})\n"
+            f" - {self.deal_type} deal\n"
+            f" - {self.source} source\n"
+            f" - Created at {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f" - URL: {self.url}\n"
+            f" - Series: {self.series}\n"
+            f" - Location: {self.location}\n"
+            f" - Image data size: {len(self.image_data) if self.image_data else 0} bytes"
+        )
