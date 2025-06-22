@@ -1,119 +1,111 @@
 import hashlib
-import pyvips
-import aiohttp
 from zoneinfo import ZoneInfo
 from datetime import datetime
-from dataclasses import dataclass
 from typing import Optional
 from scraper.utils.config import Source
-from fake_useragent import UserAgent
+from decimal import ROUND_HALF_UP, Decimal
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from scraper.parsers.base import UNKNOWN
 from scraper.schemas.shared import Coordinates
-from scraper.utils.logger import logger
-from shared_models import Price, Flat as FlatORM
+from scraper.utils.meta import safe_decimal
+from shared_models import Price, Flat
 
 
-@dataclass
-class Flat():
+class FlatModel(BaseModel):
+    id: str
     url: str
-    district: str
     source: Source
     deal_type: str
-    id: Optional[str] = None
-    price: Optional[int] = None
-    rooms: Optional[int] = None
-    city: Optional[str] = None
-    street: str = UNKNOWN
-    series: str = UNKNOWN
-    area: Optional[float] = None
-    floor: Optional[int] = None
-    floors_total: Optional[int] = None
-    series: Optional[str] = None
-    price_per_m2: Optional[float] = None
-    latitude: Optional[float] = 0
-    longitude: Optional[float] = 0
+    price: int
+    rooms: int
+    city: str
+    district: Optional[str]
+    street: Optional[str]
+    series: Optional[str]
+    area: Decimal
+    floor: int
+    floors_total: int
+    price_per_m2: Decimal
+    coordinates: Coordinates = Field(
+        default_factory=lambda: Coordinates(0.0, 0.0))
     image_data: Optional[bytes] = b""
     created_at: datetime = datetime.now().astimezone(ZoneInfo("UTC"))
 
-    def create(self):
-        pass
+    @field_validator("floor", "floors_total", mode="before")
+    def check_positive_int(cls, v, info: ValidationInfo):
+        if v is not None and v < 1:
+            raise ValueError(f"{info.field_name} must be at least 1")
+        return v
 
-    def validate(self):
-        if self.floor < 1:
-            raise ValueError(f"Floor {self.floor} less than 1")
-        if self.floors_total < 1:
+    @field_validator("area", mode="before")
+    def check_area(cls, v):
+        if v is not None:
+            if v <= 0:
+                raise ValueError("Area must be greater than 0")
+            if v >= 1000:
+                raise ValueError("Area must be less than 1000")
+        return v
+
+    @field_validator("rooms", "price", "price_per_m2", mode="before")
+    def check_positive(cls, v, info: ValidationInfo):
+        if v is not None and v <= 0:
+            raise ValueError(f"{info.field_name} must be greater than 0")
+        return v
+
+    @field_validator("street", mode="before")
+    def check_and_normalize_street(cls, v: str):
+        if not v or v is None:
+            return UNKNOWN
+        return v.strip()
+
+    @field_validator("series", mode="before")
+    def check_and_normalize_series(cls, v: str):
+        if not v:
+            return UNKNOWN
+        return v.strip()
+
+    @field_validator("district", mode="before")
+    def check_and_normalize_district(cls, v: str):
+        if not v:
+            return UNKNOWN
+        return v.strip()
+
+    @model_validator(mode="after")
+    def check_floor_logic(self):
+        if self.floor and self.floors_total and self.floor > self.floors_total:
+            raise ValueError("Floor cannot be greater than total floors")
+        return self
+
+    @model_validator(mode="after")
+    def generate_id(self):
+        key_fields = (
+            f"{self.source.value}-"
+            f"{self.deal_type}-"
+            f"{self.district}-"
+            f"{self.street}-"
+            f"{self.series}-"
+            f"{self.rooms}-"
+            f"{self.area}-"
+            f"{self.floor}-"
+            f"{self.floors_total}"
+        )
+        self.id = hashlib.md5(key_fields.encode()).hexdigest()
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_coordinates(self):
+        if not isinstance(self.coordinates, Coordinates):
             raise ValueError(
-                f"Total floors {self.floors_total} cannot be less than 1")
-        if self.floor > self.floors_total:
+                "Coordinates must be an instance of Coordinates")
+        if self.coordinates.latitude is None or self.coordinates.longitude is None:
             raise ValueError(
-                f"Floor {self.floor} cannot be greater than floors_total {self.floors_total}")
-        if self.area <= 0:
-            raise ValueError(f"Area {self.area} cannot be zero or negative")
-        if self.rooms < 1:
-            raise ValueError(f"Rooms {self.rooms} less than 1")
-        if self.price_per_m2 <= 0:
-            raise ValueError(
-                f"Price per m2 {self.price_per_m2} less than or equal to 0")
-        if self.price <= 0:
-            raise ValueError(f"Price {self.price} less than or equal to 0")
-        if self.area >= 1000:
-            raise ValueError(f"Area {self.area} greater than 1000")
+                "Coordinates must have latitude and longitude")
+        return self
 
-    async def download_img(self, img_url: str, session: aiohttp.ClientSession) -> bytes:
-        if img_url is None:
-            return None
-
-        headers = {
-            "User-Agent":  UserAgent().random,
-            "Accept-Encoding": "gzip, deflate, br, zstd",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
-
-        try:
-            async with session.get(img_url, headers=headers) as response:
-                if response.status != 200:
-                    logger.error(
-                        f"Failed to download image from {img_url} - {response.status}")
-                    return None
-
-                # Get image content and open it
-                img_data = await response.read()
-                image = pyvips.Image.new_from_buffer(img_data, "")
-
-                # Automatically keeps aspect ratio
-                image = image.thumbnail_image(303)
-                resized_image_file = image.write_to_buffer(
-                    ".jpg")
-
-                return resized_image_file
-        except Exception as e:
-            logger.error(f"Error downloading image: {e} - {img_url}")
-            return None
-
-    def add_coordinates(self, coordinates: Coordinates):
-        self.latitude = coordinates.latitude
-        self.longitude = coordinates.longitude
-
-    def create_id(self):
-        """Creates a unique id for the flat based on the following attributes:
-            - source
-            - district
-            - street
-            - series
-            - rooms
-            - area
-            - floor 
-            - floors_total
-        This strategy is used because the id in the source website can change. Moreover, we want to track
-        how the price changes for the same flat over time.
-        For a more efficient storage, we hash the id with md5.
-        """
-        id = f"{self.source.value}-{self.deal_type}-{self.district}-{self.street}-{self.series}-{self.rooms}-{self.area}-{self.floor}-{self.floors_total}"
-        return hashlib.md5(id.encode()).hexdigest()
-
-    def to_orm(self) -> FlatORM:
-        return FlatORM(
+    def to_orm(self) -> Flat:
+        return Flat(
             flat_id=self.id,
             source=self.source.value,
             deal_type=self.deal_type,
@@ -127,32 +119,46 @@ class Flat():
             floor=self.floor,
             area=self.area,
             series=self.series,
-            location=f"POINT({self.longitude} {self.latitude})",
+            location=f"POINT({self.coordinates.longitude} {self.coordinates.latitude})",
             image_data=self.image_data,
         )
 
-    @staticmethod
-    def from_orm(flat: FlatORM):
-        last_update: Price = max(
-            flat.prices, key=lambda x: x.updated_at, default=None)
-        return Flat(
+    @classmethod
+    def from_orm(cls, flat: Flat) -> "FlatModel":
+        last_update: Optional[Price] = max(
+            flat.prices or [], key=lambda x: x.updated_at, default=None)
+
+        price = last_update.price if last_update else 0
+        area = flat.area or 0
+
+        if price and area:
+            price_per_m2 = (safe_decimal(price) / safe_decimal(area)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        else:
+            price_per_m2 = None
+
+        return cls(
             url=flat.url,
             district=flat.district,
             city=flat.city,
             source=Source(flat.source),
             deal_type=flat.deal_type,
             id=flat.flat_id,
-            price=last_update.price if last_update else 0,
+            price=price,
             rooms=flat.rooms,
             street=flat.street,
-            area=flat.area,
+            area=float(flat.area) if flat.area else None,
             floor=flat.floor,
             floors_total=flat.floors_total,
             series=flat.series,
-            price_per_m2=int(last_update.price /
-                             flat.area) if last_update else 0,
-            latitude=0,  # currently we dont care about coordinates
-            longitude=0,  # currently we dont care about coordinates
+            price_per_m2=price_per_m2,
+            latitude=0,  # TODO: please adjust and use shapely if accordinates are available
+            longitude=0,  # TODO: please adjust and use shapely if accordinates are available
             image_data=flat.image_data,
-            created_at=flat.created_at
+            created_at=flat.created_at,
         )
+
+    def set_img_data(self, img_data: bytes) -> None:
+        """Set image data for the flat"""
+        self.image_data = img_data
