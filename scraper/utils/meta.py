@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 from fake_useragent import UserAgent
@@ -8,6 +9,7 @@ from geopy.geocoders import Photon
 from shared_models import Price
 from scraper.schemas.shared import Coordinates
 from scraper.utils.logger import logger
+from shared_models.flat import Flat
 
 
 class SingletonMeta(type):
@@ -22,29 +24,44 @@ class SingletonMeta(type):
         return cls._instances[cls]
 
 
-def try_parse_int(value: str) -> int:
+def safe_int(value: Optional[str]) -> int:
     """Try to parse a string to an integer, return 0 if it fails"""
     try:
+        if value is None:
+            return 0
         return int(value)
     except ValueError as e:
         logger.error(f"Error parsing int: {e}")
         return 0
 
 
-def try_parse_float(value: str, ndigits: int = 1) -> float:
+def safe_float(value: Optional[str], ndigits: int = 1) -> float:
     """Try to parse a string to a float, return 0.0 if it fails."""
     try:
+        if value is None:
+            return 0.0
         return round(float(value), ndigits)
     except ValueError as e:
         logger.error(f"Error parsing float: {e}")
         return 0.0
 
 
+def safe_decimal(value: str | int | float) -> Optional[Decimal]:
+    """Try to parse a string to a Decimal, return None if it fails."""
+    try:
+        if isinstance(value, float):
+            value = str(value)
+        return Decimal(value)
+    except (ValueError, TypeError, ArithmeticError) as e:
+        logger.error(f"Error parsing Decimal: {e}")
+        return None
+
+
 def get_start_of_day() -> int:
     """Get the start of the current day in Unix timestamp."""
     now = datetime.now(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0)
-    start_of_day = datetime(now.year, now.month, 1)
+    start_of_day = datetime(now.year, now.month, now.day)
     return int(start_of_day.timestamp())
 
 
@@ -76,11 +93,11 @@ async def get_coordinates(city: str, street: str) -> Optional[Coordinates]:
         return None
 
 
-def find_flat_price(curr_price: int, prev_prices: List[Price]) -> Optional[Price]:
-    """Finds the price object from the list of previous prices that matches the current price."""
-    price_dict = {
-        price.price: price for price in prev_prices}
-    return price_dict.get(curr_price)
+def find_flat_price(curr_price: int, prev_flat: Flat | None) -> Optional[Price]:
+    if not prev_flat or not prev_flat.prices:
+        return None
+
+    return next((p for p in prev_flat.prices if p.price == curr_price), None)
 
 
 def valid_date_published(date_published_str: str) -> bool:

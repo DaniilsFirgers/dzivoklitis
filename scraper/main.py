@@ -113,8 +113,6 @@ class FlatsParser(metaclass=SingletonMeta):
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
             self.telegram_bot.ping_users(), loop), "cron", hour="22", minute=0, name="Ping_Users")
 
-        asyncio.gather(city24_sell.run())
-
         self.scheduler.start()
 
         for job in self.scheduler.get_jobs():

@@ -1,43 +1,44 @@
-from typing import List, TypedDict
+from typing import Optional
+from typing_extensions import TypedDict, List
 
 
 class Image(TypedDict):
-    small: str
-    original: str
+    small: Optional[str]
+    original: Optional[str]
 
 
 class Object(TypedDict, total=False):
-    area: float
-    price: float
-    price_per_m: float
-    floor: int
-    floors_count: int
-    rooms_count: int
-    flat_building_type: int
-    date_create: int
-    date_update: int
+    area:  Optional[float]
+    price: Optional[float]
+    price_per_m: Optional[float]
+    floor:  Optional[int]
+    floors_count: Optional[int]
+    rooms_count:  Optional[int]
+    flat_building_type: Optional[int]
+    date_create: Optional[int]
+    date_update: Optional[int]
 
 
 class Address(TypedDict):
-    city_id: int
-    street: str
-    house: str
-    street_id: int
-    apartment: str
+    city_id: Optional[int]
+    street: Optional[str]
+    house: Optional[str]
+    street_id: Optional[int]
+    apartment: Optional[str]
 
 
 class Flat(TypedDict, total=False):
-    valid_from: int
-    id: int
-    valid_till: int
-    address_name: str
-    address: Address
-    latitude: float
-    longitude: float
-    deal_type: int
-    category_type: int
-    object: Object
-    images: List[Image]
+    valid_from: Optional[int]
+    id: Optional[int]
+    valid_till: Optional[int]
+    address_name: Optional[str]
+    address: Optional[Address]
+    latitude: Optional[float]
+    longitude: Optional[float]
+    deal_type: Optional[int]
+    category_type: Optional[int]
+    object: Optional[Object]
+    images: Optional[List[Image]]
 
 
 class Result(TypedDict, total=False):

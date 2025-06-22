@@ -1,5 +1,6 @@
 from enum import Enum
-from typing import List, TypedDict, Union
+from typing import Optional
+from typing_extensions import TypedDict, List, Union
 
 
 class AdFilter(TypedDict, total=False):
@@ -12,9 +13,9 @@ class FilterValue(TypedDict, total=False):
 
 
 class AdFilterValue(TypedDict, total=False):
-    textValue: int | str
-    value: FilterValue
-    filter: AdFilter
+    textValue: Optional[Union[int, str]]  # now can be int, str, or None
+    value: Optional[FilterValue]          # value can be dict or None
+    filter: Optional[AdFilter]            # filter can also be None or missing
 
 
 class Parent(TypedDict, total=False):
@@ -25,13 +26,13 @@ class Parent(TypedDict, total=False):
 class Region(TypedDict, total=False):
     id: int
     name: str
-    parent: Parent
+    parent: Optional[Parent]
 
 
 class PublicLocation(TypedDict, total=False):
-    coordinateX: float
-    coordinateY: float
-    address: str
+    coordinateX: Optional[float]
+    coordinateY: Optional[float]
+    address: Optional[str]
     region: Region
 
 
@@ -73,11 +74,6 @@ class Content(TypedDict, total=False):
 
 class City24ResFlatsDict(TypedDict, total=False):
     content: Content
-
-
-class FilterValue(TypedDict):
-    id: int
-    default: Union[int, str]
 
 
 class PriceType(Enum):

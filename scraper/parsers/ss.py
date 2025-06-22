@@ -4,12 +4,13 @@ from bs4 import BeautifulSoup, ResultSet, Tag
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import Source, SsParserConfig
-from scraper.database.crud import get_matching_filters_tg_user_ids, upsert_flat, get_flat
+from scraper.database.crud import get_subscribers, upsert_flat, get_flat
+from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.parsers.flat.ss import SS_Flat
 from scraper.parsers.base import BaseParser
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price, get_coordinates
+from scraper.utils.meta import find_flat_price
 
 
 FLAT_DESCRIPTION_SELECTOR = "a.am"
@@ -25,6 +26,7 @@ class SludinajumuServissParser(BaseParser):
         self.city_name = self.cities[self.original_city_name]
         self.look_back_arg = config.timeframe
         self.telegram_bot = telegram_bot
+        self.img_downloader = ImageDownloader()
         self.semaphore = asyncio.Semaphore(3)
         self.flat_semaphore = asyncio.Semaphore(6)
         self.page_semaphore = asyncio.Semaphore(3)
@@ -127,70 +129,40 @@ class SludinajumuServissParser(BaseParser):
             return f"{base}page{page}.html"
         return base
 
-    async def process_flat(self, description: Tag, streets: tuple[Tag], img_url: str, district: str, session: aiohttp.ClientSession):
-        url = f"https://www.ss.lv{description.get('href')}"
-        raw_info = [street.get_text() for street in streets]
+    async def process_flat(self, description: Tag, street_info: tuple[Tag], img_url: str, district: str, session: aiohttp.ClientSession):
+        """Process a single flat description and store it in the database."""
+        flat = SS_Flat.from_raw(
+            self.deal_type, street_info, self.flat_series, district, self.city_name, description)
 
-        flat = SS_Flat(url, district, raw_info, self.deal_type, self.city_name)
+        img = await self.img_downloader.download(img_url, session=session)
+        if img is not None:
+            flat.set_img_data(img)
 
-        try:
-            flat.create(self.flat_series)
-        except Exception as e:
-            logger.error("Error creating flat with id %s: %s", flat.id, e)
+        existing_flat = await get_flat(flat.id)
+        matched_price = find_flat_price(flat.price, existing_flat)
+
+        if existing_flat and matched_price:
             return
-
-        try:
-            flat.validate()
-        except Exception as e:
-            logger.error("Error validating flat with id %s: %s", flat.id, e)
-            return
-
-        # TODO: move this to a separate task that will limit the amount of requests
-        # flat.add_coordinates(await get_coordinates(flat.street, self.city_name))
-        try:
-            existing_flat = await get_flat(flat.id)
-        except Exception as e:
-            logger.error(e)
-            return
-        # Two options here
-        # 1. existing_price is none -> flat is new
-        # 2. existing_price is not none -> flat is existing, but need to check if price has changed
-        matched_price = None
-        if existing_flat:
-            matched_price = find_flat_price(flat.price, existing_flat.prices)
-            if matched_price:
-                logger.info(
-                    f"Flat with id {flat.id} and price {matched_price.price} aleady exists in the db. Skipping.")
-                return
-
-        flat.image_data = await flat.download_img(img_url, session)
 
         flat_orm = flat.to_orm()
-        try:
-            await upsert_flat(flat_orm, flat.price)
-        except Exception as e:
-            logger.error("Failed to upsert flat", extra={
-                "source": self.source.name, "error": str(e), "flat_id": flat.id})
+        updated_flat = await upsert_flat(flat_orm, flat.price)
+
+        subscribers = await get_subscribers(
+            self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
+
+        if len(subscribers) == 0:
             return
 
-        try:
-            subscribers = await get_matching_filters_tg_user_ids(
-                self.city_name, district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
-        except Exception as e:
-            logger.error("Failed to get subscribers", extra={
-                "source": self.source.name, "error": str(e), "flat_id": flat.id})
-            return
-
-        for subscriber in subscribers:
+        if not existing_flat:
+            await self.telegram_bot.notify_subscribers(flat, subscribers)
+        elif matched_price is None:
             try:
-                if existing_flat is None:
-                    await self.telegram_bot.send_flat_msg_with_limiter(flat, MessageType.FLATS, tg_user_id=subscriber)
-                elif existing_flat is not None and matched_price is None:
-                    await self.telegram_bot.send_flat_update_msg_with_limiter(flat, existing_flat.prices, tg_user_id=subscriber)
+                updated_flat_model = flat.from_orm(updated_flat)
             except Exception as e:
-                logger.error("Error send message to subscriber", extra={
-                    "source": self.source.name, "error": str(e), "flat_id": flat.id, "subscriber": subscriber})
-                continue
+                logger.error(f"Error converting flat to model: {e}")
+                return
+
+            await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, updated_flat.prices)
 
     async def scrape(self) -> None:
         connector = aiohttp.TCPConnector(

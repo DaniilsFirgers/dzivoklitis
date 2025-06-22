@@ -1,4 +1,4 @@
-from typing import TypedDict, Optional
+from typing_extensions import TypedDict, Optional
 
 
 class MainImageDict(TypedDict):
@@ -7,8 +7,8 @@ class MainImageDict(TypedDict):
 
 class AddressDict(TypedDict, total=False):  # `total=False` makes fields optional
     house_number: Optional[str]
-    street_name: str
-    district_name: str
+    street_name: Optional[str]
+    district_name: Optional[str]
 
 
 class AttributesDict(TypedDict, total=False):
@@ -21,11 +21,11 @@ class AttributesDict(TypedDict, total=False):
 class Flat(TypedDict, total=False):
     main_image: MainImageDict
     date_published: str
-    latitude: float
-    longitude: float
+    latitude: Optional[float]
+    longitude: Optional[float]
     price: str
-    price_per_unit: float
-    property_size: str
+    price_per_unit: Optional[float]
+    property_size: Optional[float]
     friendly_id: str
     address: AddressDict
     room_count: int

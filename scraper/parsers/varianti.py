@@ -7,9 +7,10 @@ from fake_useragent import UserAgent
 from scraper.parsers.flat.varianti import Varianti_Flat
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
-from scraper.database.crud import get_flat, get_matching_filters_tg_user_ids, upsert_flat
+from scraper.database.crud import get_flat, get_subscribers, upsert_flat
 from scraper.parsers.base import UNKNOWN, BaseParser
-from scraper.utils.telegram import MessageType, TelegramBot
+from scraper.utils.img import ImageDownloader
+from scraper.utils.telegram import TelegramBot
 from scraper.schemas.varianti import Flat, VariantiRes
 from scraper.utils.logger import logger
 from scraper.utils.meta import find_flat_price, get_start_of_day
@@ -22,7 +23,8 @@ class VariantiParser(BaseParser):
         self.city_name = self.cities[self.original_city_code]
         self.telegram_bot = telegram_bot
         self.user_agent = UserAgent()
-        self.items_per_page = 100
+        self.img_downloader = ImageDownloader()
+        self.items_per_page = 150
         self.semaphore = asyncio.Semaphore(4)
 
     async def scrape(self) -> None:
@@ -82,7 +84,7 @@ class VariantiParser(BaseParser):
 
                     if len(varianti_res["errorDescriptions"]):
                         logger.error(
-                            f"Error fetching data for {self.original_city_code} - S {varianti_res['errorDescriptions']}")
+                            f"Error fetching data for {self.original_city_code} - {varianti_res['errorDescriptions']}")
                         return
 
                     await self.process_flats(varianti_res["result"]["list"], session, internal_district_name)
@@ -98,8 +100,7 @@ class VariantiParser(BaseParser):
         sorted_flats = self.sort_flats_by_date_update(flats)
         for flat in sorted_flats:
             try:
-                need_break = await self.process_flat(flat, session, district_name)
-                if need_break:
+                if await self.process_flat(flat, session, district_name):
                     break
             except Exception as e:
                 logger.error(f"Error processing flat: {e}")
@@ -107,11 +108,9 @@ class VariantiParser(BaseParser):
 
     async def process_flat(self, flat_data: Flat, session: aiohttp.ClientSession, district_name: str) -> bool:
         """Process and validate each flat"""
-        flat = Varianti_Flat(district_name, self.deal_type,
-                             flat_data, self.city_name)
 
-        flat.create(self.flat_series)
-        flat.validate()
+        flat = Varianti_Flat.from_raw(
+            flat_data, self.city_name, self.deal_type, district_name, self.flat_series)
 
         if get_start_of_day() > int(flat.created_at.timestamp()):
             logger.info(
@@ -119,33 +118,36 @@ class VariantiParser(BaseParser):
             )
             return True
 
-        img_url = flat.get_img_url()
-        flat.image_data = await flat.download_img(img_url, session)
+        img = await self.img_downloader.download(
+            flat.get_img_url(), session=session)
+
+        flat.set_img_data(img)
 
         existing_flat = await get_flat(flat.id)
+        matched_price = find_flat_price(flat.price, existing_flat)
 
-        if existing_flat:
-            matched_price = find_flat_price(flat.price, existing_flat.prices)
-            if matched_price:
-                return False
+        if existing_flat and matched_price:
+            return
 
         flat_orm = flat.to_orm()
+        updated_flat = await upsert_flat(flat_orm, flat.price)
 
-        await upsert_flat(flat_orm, flat.price)
+        subscribers = await get_subscribers(
+            self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
 
-        subscribers = await get_matching_filters_tg_user_ids(
-            self.city_name, district_name, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
+        if len(subscribers) == 0:
+            return
 
-        for subscriber in subscribers:
+        if not existing_flat:
+            await self.telegram_bot.notify_subscribers(flat, subscribers)
+        elif matched_price is None:
             try:
-                if existing_flat is None:
-                    await self.telegram_bot.send_flat_msg_with_limiter(flat, MessageType.FLATS, tg_user_id=subscriber)
-                elif existing_flat is not None and matched_price is None:
-                    await self.telegram_bot.send_flat_update_msg_with_limiter(flat, existing_flat.prices, tg_user_id=subscriber)
+                updated_flat_model = flat.from_orm(updated_flat)
             except Exception as e:
-                logger.error(e)
-                continue
-        return False
+                logger.error(f"Error converting flat to model: {e}")
+                return
+
+            await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, updated_flat.prices)
 
     def sort_flats_by_date_update(self, flats: List[Flat]) -> List[Flat]:
         return sorted(flats, key=lambda x: x["object"].get("date_update", 0), reverse=True)
