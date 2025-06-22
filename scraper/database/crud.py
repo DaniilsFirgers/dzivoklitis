@@ -9,25 +9,29 @@ from scraper.database.postgres import postgres_instance
 from scraper.schemas.shared import DealType
 
 
-async def upsert_flat(flat: Flat, price: int) -> None:
-    """Insert or update a flat and add its price."""
+async def upsert_flat(flat: Flat, price: int) -> Flat:
+    """Insert or update a flat and add its price. Returns the upserted Flat with its prices."""
     async with postgres_instance.SessionLocal() as db:
         async with db.begin():  # Auto rollback on failure
-            await db.merge(flat)  # `merge` auto-handles inserts/updates
-            new_price = Price(flat_id=flat.flat_id,
+            # Upsert the flat
+            merged_flat = await db.merge(flat)
+            await db.flush()  # Ensure `merged_flat.flat_id` is available
+
+            # Add the new price
+            new_price = Price(flat_id=merged_flat.flat_id,
                               price=price, updated_at=flat.created_at)
             db.add(new_price)
-            await db.commit()
 
+        # Commit after exiting the inner begin block
+        await db.commit()
 
-async def upsert_price(flat_id: str, price: int, updated_at: datetime) -> None:
-    """Insert or update a price for a flat."""
-    async with postgres_instance.SessionLocal() as db:
-        async with db.begin():
-            new_price = Price(flat_id=flat_id, price=price,
-                              updated_at=updated_at)
-            db.add(new_price)
-            await db.commit()
+        # Refresh merged_flat to load updated relationships (like `prices`)
+        await db.refresh(merged_flat)
+
+        # Optionally eager load prices
+        await db.refresh(merged_flat, attribute_names=["prices"])
+
+        return merged_flat
 
 
 async def flat_exists(flat_id: str, price: int) -> bool:
@@ -118,7 +122,7 @@ async def get_users() -> list[User]:
         return result.scalars().all()
 
 
-async def get_matching_filters_tg_user_ids(
+async def get_subscribers(
     city: str,
     district: str,
     deal_type: DealType,
