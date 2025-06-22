@@ -128,6 +128,12 @@ class City24Parser(BaseParser):
             return
 
         if not existing_flat:
-            await self.telegram_bot.notify_subscribers(flat, subscribers, update=False)
+            await self.telegram_bot.notify_subscribers(flat, subscribers)
         elif matched_price is None:
-            await self.telegram_bot.notify_subscribers(updated_flat, subscribers, update=True)
+            try:
+                updated_flat_model = flat.from_orm(updated_flat)
+            except Exception as e:
+                logger.error(f"Error converting flat to model: {e}")
+                return
+
+            await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, updated_flat.prices)
