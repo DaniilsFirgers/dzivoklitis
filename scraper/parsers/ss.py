@@ -4,7 +4,7 @@ from bs4 import BeautifulSoup, ResultSet, Tag
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import Source, SsParserConfig
-from scraper.database.crud import get_matching_filters_tg_user_ids, upsert_flat, get_flat
+from scraper.database.crud import get_subscribers, upsert_flat, get_flat
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.parsers.flat.ss import SS_Flat
 from scraper.parsers.base import BaseParser
@@ -174,7 +174,7 @@ class SludinajumuServissParser(BaseParser):
             return
 
         try:
-            subscribers = await get_matching_filters_tg_user_ids(
+            subscribers = await get_subscribers(
                 self.city_name, district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
         except Exception as e:
             logger.error("Failed to get subscribers", extra={

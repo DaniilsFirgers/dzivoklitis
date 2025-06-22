@@ -4,12 +4,12 @@ from typing import Dict
 from zoneinfo import ZoneInfo
 
 from scraper.utils.config import Source
-from scraper.parsers.flat.base import Flat
+from scraper.parsers.flat.base import FlatModel
 from scraper.schemas.shared import DealType
-from scraper.utils.meta import try_parse_float, try_parse_int
+from scraper.utils.meta import safe_float, safe_int
 
 
-class SS_Flat(Flat):
+class SS_Flat(FlatModel):
     def __init__(self, url: str, district_name: str, raw_info: list[str], deal_type: DealType, city: str):
         super().__init__(url=url, district=district_name,
                          source=Source.SS, deal_type=deal_type.value)
@@ -20,11 +20,11 @@ class SS_Flat(Flat):
         if len(self.raw_info) != 7:
             raise ValueError("Incorrect number of elements in raw_info")
         self.price = self.get_price()
-        self.price_per_m2 = try_parse_float(
+        self.price_per_m2 = safe_float(
             re.sub(r"[^\d.]", "", self.raw_info[5]))
         self.rooms = self.get_rooms()
         self.street = self.get_street()
-        self.area = try_parse_float(self.raw_info[2], 2)
+        self.area = safe_float(self.raw_info[2], 2)
         self.floor, self.floors_total = self.get_floors(self.raw_info[3])
         self.series = unified_flat_series[self.raw_info[4]]
         self.id = self.create_id()
@@ -32,11 +32,11 @@ class SS_Flat(Flat):
 
     def get_price(self) -> int:
         if self.deal_type == DealType.RENT.value:
-            return try_parse_int(re.sub(r"[^\d]", "", self.raw_info[6]))
-        return try_parse_int(re.sub(r"[^\d.]", "", self.raw_info[6]))
+            return safe_int(re.sub(r"[^\d]", "", self.raw_info[6]))
+        return safe_int(re.sub(r"[^\d.]", "", self.raw_info[6]))
 
     def get_rooms(self) -> int:
-        rooms = try_parse_int(self.raw_info[1])
+        rooms = safe_int(self.raw_info[1])
         if rooms == 0 or rooms is None:
             raise ValueError("Rooms is 0 or None")
         return rooms

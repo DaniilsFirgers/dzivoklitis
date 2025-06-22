@@ -2,14 +2,14 @@ from datetime import datetime
 from typing import Dict
 
 from scraper.parsers.base import UNKNOWN
-from scraper.parsers.flat.base import Flat
+from scraper.parsers.flat.base import FlatModel
 from scraper.schemas.varianti import Flat as FlatSchema
 from scraper.utils.config import Source
 from scraper.schemas.shared import Coordinates, DealType
-from scraper.utils.meta import convert_timestamp_to_utc, try_parse_int
+from scraper.utils.meta import convert_timestamp_to_utc, safe_int
 
 
-class Varianti_Flat(Flat):
+class Varianti_Flat(FlatModel):
     def __init__(self, district_name: str,  deal_type: DealType, flat: FlatSchema, city: str):
         super().__init__(url=self.format_url(flat["id"]), district=district_name,
                          source=Source.VARIANTI, deal_type=deal_type.value)

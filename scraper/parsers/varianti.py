@@ -7,7 +7,7 @@ from fake_useragent import UserAgent
 from scraper.parsers.flat.varianti import Varianti_Flat
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
-from scraper.database.crud import get_flat, get_matching_filters_tg_user_ids, upsert_flat
+from scraper.database.crud import get_flat, get_subscribers, upsert_flat
 from scraper.parsers.base import UNKNOWN, BaseParser
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.schemas.varianti import Flat, VariantiRes
@@ -133,7 +133,7 @@ class VariantiParser(BaseParser):
 
         await upsert_flat(flat_orm, flat.price)
 
-        subscribers = await get_matching_filters_tg_user_ids(
+        subscribers = await get_subscribers(
             self.city_name, district_name, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
 
         for subscriber in subscribers:
