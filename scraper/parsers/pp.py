@@ -11,7 +11,7 @@ from scraper.schemas.pp import City24ResFlatsDict, Flat, PriceType
 from scraper.schemas.shared import DealType
 from scraper.utils.img import ImageDownloader
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price
+from scraper.utils.meta import find_flat_price, valid_date_published
 from scraper.utils.telegram import TelegramBot
 
 
@@ -106,8 +106,8 @@ class PardosanasPortalsParser(BaseParser):
 
     async def process_flats(self, flats: List[Flat], session: aiohttp.ClientSession) -> bool:
         for flat in flats:
-            # if not valid_date_published(flat["publishDate"]):
-            #     return True
+            if not valid_date_published(flat["publishDate"]):
+                return True
             try:
                 await self.process_flat(flat, session)
             except Exception as e:
