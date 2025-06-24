@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 from enum import Enum
+from math import ceil
 import os
 import asyncio
 from typing import List, Optional
@@ -107,66 +109,19 @@ class TelegramBot:
         if not favorites:
             text = "Jūs vēl neesat pievienojis nevienu iecienītāko dzīvokli 😢"
             return await self.send_text_msg_with_limiter(text, message.from_user.id)
-        text = "Šeit ir jūsu iecienītākie dzīvokļi ❤️"
-        await self.send_text_msg_with_limiter(text, message.from_user.id)
-        for counter, favorite in enumerate(favorites, start=1):
+        await self.send_text_msg_with_limiter("Šeit ir jūsu iecienītākie dzīvokļi ❤️", message.from_user.id)
+        for _counter, favorite in enumerate(favorites, start=1):
             flat = FlatModel.from_orm(favorite)
-            await self.send_flat_update_msg_with_limiter(
-                flat, favorite.prices, message.from_user.id)
+            await self.send_flat_with_limiter(flat, favorite.prices, message.from_user.id, True)
 
-    async def send_flat_msg_with_limiter(self, flat: FlatModel, type: MessageType, tg_user_id: int, counter: str = None):
-        """Puts a flat message into the rate limiter queue."""
-        await self.rate_limiter.add_request(lambda: self._send_flat_message(flat, type, tg_user_id, counter))
-
-    async def send_flat_update_msg_with_limiter(self, flat: FlatModel, prev_prices: List[Price], tg_user_id: int):
+    async def send_flat_with_limiter(self, flat: FlatModel, prev_prices: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Puts a flat update message into the rate limiter queue."""
-        await self.rate_limiter.add_request(lambda: self._send_flat_update_message(flat, prev_prices, tg_user_id))
+        await self.rate_limiter.add_request(lambda: self._send_flat_update_message(flat, prev_prices, tg_user_id, is_favourite))
 
-    async def _send_flat_message(self, flat: FlatModel, type: MessageType, tg_user_id: int, counter: str = None):
-        """Sends a flat's information message to the user."""
-        text = self.flat_to_msg(flat, counter)
-
-        inline_keyboard = [
-            [
-                types.InlineKeyboardButton(text="🔍Aplūkot URL", url=flat.url)
-            ]
-        ]
-
-        if type == MessageType.FAVOURITES:
-            inline_keyboard.append(
-                [types.InlineKeyboardButton(
-                    text="🗑️ Izdzēst", callback_data=f"remove_from_favorites:{flat.id}")]
-            )
-        else:
-            inline_keyboard.append(
-                [types.InlineKeyboardButton(
-                    text="❤️ Pievienot favorītiem", callback_data=f"add_to_favorites:{flat.id}")]
-
-            )
-        markup = types.InlineKeyboardMarkup(inline_keyboard=inline_keyboard)
-
-        if not flat.image_data:
-            await self.bot.send_message(
-                chat_id=tg_user_id,
-                text=text,
-                parse_mode="HTML",
-                reply_markup=markup if markup else None
-            )
-        else:
-            photo = BufferedInputFile(
-                flat.image_data, filename=f"{flat.id}.jpg")
-            await self.bot.send_photo(
-                chat_id=tg_user_id,
-                photo=photo,
-                caption=text,
-                parse_mode="HTML",
-                reply_markup=markup if markup else None
-            )
-
-    async def _send_flat_update_message(self, flat: FlatModel, prev_prices: List[Price], tg_user_id: int):
+    async def _send_flat_update_message(self, flat: FlatModel, prices_info: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Sends a flat's update message to the user."""
 
-        text = self.flat_update_to_msg(flat, prev_prices)
+        text = self.format_flat_msg(flat, prices_info, is_favourite)
 
         inline_keyboard = [
             [
@@ -197,7 +152,7 @@ class TelegramBot:
                 reply_markup=markup if markup else None
             )
 
-    def flat_update_to_msg(self, flat: FlatModel, prices_info: List[Price]) -> str:
+    def format_flat_msg(self, flat: FlatModel, prices_info: List[Price], is_favourite: bool = False) -> str:
         """Generates the message text for a flat update."""
         prices_info = sorted(
             prices_info, key=lambda x: x.updated_at, reverse=False)
@@ -206,15 +161,6 @@ class TelegramBot:
         previous_price = prices_info[-2].price if len(
             prices_info) >= 2 else None
         first_record = prices_info[0] if prices_info else None
-
-        active_for_days = (flat.created_at -
-                           first_record.updated_at).days if first_record else 0
-
-        total_price_change = (
-            ((flat.price - first_record.price) / first_record.price) * 100
-            if first_record and first_record.price
-            else 0
-        )
 
         if previous_price:
             msg_title = "🎉 Cenas kritums!" if latest_price < previous_price else "😢 Cenas pieaugums!"
@@ -240,9 +186,6 @@ class TelegramBot:
             price_history_lines.append(line)
             prev_price = price_info.price
 
-        price_history_text = "<b>Cenu vēsture:</b>\n" + \
-            "\n".join(reversed(price_history_lines))
-
         text = (
             f"<b>Avots</b>: {flat.source.value}\n"
             f"<b>Darījums</b>: {flat.deal_type}\n"
@@ -255,10 +198,22 @@ class TelegramBot:
             f"<b>Stāvs</b>: {flat.floor}/{flat.floors_total}\n"
             f"<b>Cena €/m²</b>: {flat.price_per_m2}\n"
             f"<b>Cena €</b>: {latest_price}\n"
-            f"<b>Dzīvoklis tirgojas</b>: {active_for_days} dienas\n"
-            f"<b>Kopējā cenu izmaiņa</b>: {total_price_change:.2f}%\n"
-            f"{price_history_text}"
         )
+
+        if is_favourite or len(prices_info) > 1:
+            delta = datetime.now(timezone.utc) - first_record.updated_at
+            active_for_days = ceil(delta.total_seconds() / 86400)
+            text += f"<b>Dzīvoklis tirgojas</b>: {active_for_days} dienas\n"
+
+        if len(prices_info) > 1:
+            total_price_change = (
+                ((flat.price - first_record.price) / first_record.price) * 100
+                if first_record and first_record.price
+                else 0
+            )
+            text += f"<b>Kopējā cenu izmaiņa</b>: {total_price_change:.2f}%\n"
+            text += f"<b>Cenu vēsture:</b>\n" + \
+                "\n".join(reversed(price_history_lines))
 
         if msg_title:
             text = f"<b>{msg_title}</b>\n" + text
@@ -286,16 +241,11 @@ class TelegramBot:
     async def notify_subscribers(self, flat: FlatModel, subscribers: List[int], prices: Optional[List[Price]] = None):
         tasks = []
         for sub in subscribers:
-            if prices is not None and len(prices) > 0:
-                tasks.append(
-                    self.send_flat_update_msg_with_limiter(
-                        flat, prices, tg_user_id=sub)
-                )
-            else:
-                tasks.append(
-                    self.send_flat_msg_with_limiter(
-                        flat, MessageType.FLATS, tg_user_id=sub)
-                )
+            tasks.append(
+                self.send_flat_with_limiter(
+                    flat, prices, tg_user_id=sub)
+            )
+
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for sub, res in zip(subscribers, results):
             if isinstance(res, Exception):

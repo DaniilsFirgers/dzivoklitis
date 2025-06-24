@@ -79,6 +79,8 @@ class FlatModel(BaseModel):
 
     @model_validator(mode="after")
     def generate_id(self):
+        if len(self.id) > 0:
+            return self
         key_fields = (
             f"{self.source.value}-"
             f"{self.deal_type}-"
