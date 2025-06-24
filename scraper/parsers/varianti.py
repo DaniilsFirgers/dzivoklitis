@@ -130,7 +130,7 @@ class VariantiParser(BaseParser):
             return
 
         flat_orm = flat.to_orm()
-        updated_flat = await upsert_flat(flat_orm, flat.price)
+        added_flat = await upsert_flat(flat_orm, flat.price)
 
         subscribers = await get_subscribers(
             self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
@@ -138,16 +138,13 @@ class VariantiParser(BaseParser):
         if len(subscribers) == 0:
             return
 
-        if not existing_flat:
-            await self.telegram_bot.notify_subscribers(flat, subscribers)
-        elif matched_price is None:
-            try:
-                updated_flat_model = flat.from_orm(updated_flat)
-            except Exception as e:
-                logger.error(f"Error converting flat to model: {e}")
-                return
+        try:
+            updated_flat_model = flat.from_orm(added_flat)
+        except Exception as e:
+            logger.error(f"Error converting flat to model: {e}")
+            return
 
-            await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, updated_flat.prices)
+        await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)
 
     def sort_flats_by_date_update(self, flats: List[Flat]) -> List[Flat]:
         return sorted(flats, key=lambda x: x["object"].get("date_update", 0), reverse=True)
