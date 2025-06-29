@@ -3,7 +3,6 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.engine import Engine
 from shared_models.base import Base
-from shared_models import User, Price, Favourite, Flat, Filter
 
 
 class PostgresDb:
