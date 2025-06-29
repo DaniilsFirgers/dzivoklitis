@@ -19,8 +19,8 @@ class Flat(Base):
     city = Column(String(50), nullable=True)
     street = Column(String(150), nullable=False)
     rooms = Column(SmallInteger, nullable=False)
-    floors_total = Column(SmallInteger, nullable=False)
-    floor = Column(SmallInteger, nullable=False)
+    floors_total = Column(SmallInteger, nullable=True)
+    floor = Column(SmallInteger, nullable=True)
     area = Column(DECIMAL(5, 2), nullable=False)
     series = Column(Text, nullable=False)
     # Geospatial point (longitude, latitude)
@@ -39,12 +39,20 @@ class Flat(Base):
 
     __table_args__ = (
         Index("idx_flat_location", location, postgresql_using="GIST"),
-        CheckConstraint("floor <= floors_total",
-                        name="floor_vs_total_floor_check"),
         CheckConstraint("rooms > 0", name="rooms_check"),
         CheckConstraint("area > 0", name="area_check"),
-        CheckConstraint("floors_total > 0", name="floors_total_check"),
-        CheckConstraint("floor > 0", name="floor_check"),
+        CheckConstraint(
+            "(floor IS NULL OR floors_total IS NULL OR floor <= floors_total)",
+            name="floor_vs_total_floor_check"
+        ),
+        CheckConstraint(
+            "(floors_total IS NULL OR floors_total > 0)",
+            name="floors_total_check"
+        ),
+        CheckConstraint(
+            "(floor IS NULL OR floor > 0)",
+            name="floor_check"
+        ),
     )
 
     def __str__(self):
