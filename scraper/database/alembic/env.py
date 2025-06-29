@@ -7,8 +7,13 @@ from sqlalchemy import pool
 from alembic import context
 
 # Import your Base and models
-from scraper.database.postgres import postgres_instance
-from shared_models import User, Price, Favourite, Flat, Filter
+from shared_models.base import Base
+import shared_models.favorite
+import shared_models.filter
+import shared_models.flat
+import shared_models.user
+import shared_models.price
+
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -36,7 +41,7 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL)
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-target_metadata = postgres_instance.Base.metadata
+target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

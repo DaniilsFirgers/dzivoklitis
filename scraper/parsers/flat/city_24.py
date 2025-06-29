@@ -54,7 +54,7 @@ class City24_Flat(FlatModel):
         return instance
 
     @staticmethod
-    def _get_floors(flat: City24Flat) -> tuple[int, int]:
+    def _get_floors(flat: City24Flat) -> tuple[Optional[int], Optional[int]]:
         floor = flat["attributes"]["FLOOR"]
         floors_total = flat["attributes"]["TOTAL_FLOORS"]
         return floor, floors_total

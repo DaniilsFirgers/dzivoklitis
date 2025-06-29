@@ -24,8 +24,8 @@ class FlatModel(BaseModel):
     street: Optional[str]
     series: Optional[str]
     area: Decimal
-    floor: int
-    floors_total: int
+    floor: Optional[int] = None
+    floors_total: Optional[int] = None
     price_per_m2: Decimal
     coordinates: Coordinates = Field(
         default_factory=lambda: Coordinates(0.0, 0.0))
@@ -161,6 +161,7 @@ class FlatModel(BaseModel):
             created_at=flat.created_at,
         )
 
-    def set_img_data(self, img_data: bytes) -> None:
+    def set_img_data(self, img_data: Optional[bytes]) -> None:
         """Set image data for the flat"""
-        self.image_data = img_data
+        if img_data:
+            self.image_data = img_data

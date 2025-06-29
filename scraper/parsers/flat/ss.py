@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 import re
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from bs4 import Tag
@@ -75,14 +75,21 @@ class SS_Flat(FlatModel):
         return re.sub(r'\b[A-Za-z]{1,7}\.\s*', '', info[0]).strip()
 
     @staticmethod
-    def get_floors(info: list[str]) -> tuple[int, int] | tuple[None, None]:
-        actual_floor_str, last_floor_str = info[3].split("/")
-        actual_floor = int(actual_floor_str)
-        floors_total = int(last_floor_str)
-        # sometimes people write floors_total/actual_floor
-        if actual_floor > floors_total:
-            return floors_total, actual_floor
-        return actual_floor, floors_total
+    def get_floors(info: list[str]) -> Tuple[Optional[int], Optional[int]]:
+        try:
+            floor_str = info[3]
+            part1, part2 = floor_str.split("/")
+        except (IndexError, ValueError):
+            return None, None
+
+        actual = safe_int(part1)
+        total = safe_int(part2)
+
+        # If values are reversed (actual > total), swap them
+        if actual and total and actual > total:
+            actual, total = total, actual
+
+        return actual, total
 
     @staticmethod
     def get_series(info: list[str], flat_series: Dict[str, str]) -> Optional[str]:

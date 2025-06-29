@@ -11,7 +11,7 @@ class Filter(Base):
     deal_type = Column(String, nullable=False)
     city = Column(String, nullable=False)
     district = Column(String, nullable=False)
-    room_range = Column(NUMRANGE, nullable=False)
+    room_range = Column(NUMRANGE, nullable=True)
     price_range = Column(NUMRANGE, nullable=False)
     area_range = Column(NUMRANGE, nullable=False)
     floor_range = Column(NUMRANGE, nullable=False)
@@ -27,7 +27,6 @@ class Filter(Base):
     user = relationship("User", back_populates="filters")
 
     __table_args__ = (
-        # GiST index for range fields
         Index(
             "idx_filter_gist",
             room_range,
@@ -36,14 +35,11 @@ class Filter(Base):
             floor_range,
             postgresql_using="gist",
         ),
-        # BTREE index for non-range fields like `is_active`, `city`, `district`, and `deal_type`
         Index("idx_filter_btree", is_active, city, district, deal_type),
         CheckConstraint("room_range IS NOT NULL", name="room_range_not_null"),
         CheckConstraint("price_range IS NOT NULL",
                         name="price_range_not_null"),
         CheckConstraint("area_range IS NOT NULL", name="area_range_not_null"),
-        CheckConstraint("floor_range IS NOT NULL",
-                        name="floor_range_not_null"),
         # Constraints for valid ranges (lower bound <= upper bound)
         CheckConstraint("lower(room_range) <= upper(room_range)",
                         name="check_room_range"),
@@ -51,6 +47,9 @@ class Filter(Base):
                         name="check_price_range"),
         CheckConstraint("lower(area_range) <= upper(area_range)",
                         name="check_area_range"),
-        CheckConstraint("lower(floor_range) <= upper(floor_range)",
-                        name="check_floor_range"),
+        CheckConstraint(
+            "(floor_range IS NULL) OR (lower(floor_range) <= upper(floor_range))",
+            name="check_floor_range"
+        )
+
     )

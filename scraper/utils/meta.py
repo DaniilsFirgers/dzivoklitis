@@ -24,15 +24,15 @@ class SingletonMeta(type):
         return cls._instances[cls]
 
 
-def safe_int(value: Optional[str]) -> int:
+def safe_int(value: Optional[str]) -> Optional[int]:
     """Try to parse a string to an integer, return 0 if it fails"""
     try:
         if value is None:
-            return 0
+            return None
         return int(value)
     except ValueError as e:
         logger.error(f"Error parsing int: {e}")
-        return 0
+        return None
 
 
 def safe_float(value: Optional[str], ndigits: int = 1) -> float:
