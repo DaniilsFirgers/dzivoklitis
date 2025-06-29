@@ -20,14 +20,12 @@ services:
       - ./packages/shared_models:/app/packages/shared_models
       - ./scraper:/app/scraper
 
-
-    # command: ["/bin/sh", "-c", "\
-    #   cd /app/scraper/database && \
-    #   alembic stamp head && \
-    #   alembic revision --autogenerate -m 'Generated migration' && \
-    #   alembic upgrade head && \
-    #   cd /app/scraper && \
-    #   exec python3.10 -u main.py"]
+    # entrypoint: ["/bin/sh", "-c", "\
+    #   cd /app && \
+    #   alembic -c scraper/database/alembic.ini stamp head && \
+    #   alembic -c scraper/database/alembic.ini revision --autogenerate -m 'Generated migration' && \
+    #   alembic -c scraper/database/alembic.ini upgrade head && \
+    #   exec python3.10 -u scraper/main.py"]
     networks:
       - dzivoklitis
 
