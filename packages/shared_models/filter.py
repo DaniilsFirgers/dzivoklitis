@@ -11,10 +11,10 @@ class Filter(Base):
     deal_type = Column(String, nullable=False)
     city = Column(String, nullable=False)
     district = Column(String, nullable=False)
-    room_range = Column(NUMRANGE, nullable=True)
+    room_range = Column(NUMRANGE, nullable=False)
     price_range = Column(NUMRANGE, nullable=False)
     area_range = Column(NUMRANGE, nullable=False)
-    floor_range = Column(NUMRANGE, nullable=False)
+    floor_range = Column(NUMRANGE, nullable=True)
     tg_user_id = Column(BigInteger, ForeignKey(
         "users.tg_user_id", ondelete="CASCADE"), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)

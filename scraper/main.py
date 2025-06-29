@@ -115,6 +115,8 @@ class FlatsParser(metaclass=SingletonMeta):
 
         self.scheduler.start()
 
+        asyncio.gather(city24_rent.run(), city24_sell.run())
+
         for job in self.scheduler.get_jobs():
             logger.info(
                 f"Job {job.id} scheduled to run at {job.next_run_time}")
