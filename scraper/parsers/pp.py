@@ -23,10 +23,8 @@ class PardosanasPortalsParser(BaseParser):
         self.telegram_bot = telegram_bot
         self.user_agent = UserAgent()
         self.img_downloader = ImageDownloader()
-        # if there are less than 20, then no need to go to the next page
-        self.items_per_page = 20
-        self.page_retry_limit = 5
-        self.retry_base_delay = 2  # seconds
+        self.page_retry_limit = 3
+        self.retry_base_delay = 2
 
     async def scrape(self) -> None:
         """Scrape flats from pp.lv asynchronously."""
@@ -48,6 +46,8 @@ class PardosanasPortalsParser(BaseParser):
                     break
             except Exception as e:
                 logger.error(e)
+            finally:
+                await asyncio.sleep(0.3)
 
             page += 1
 
@@ -56,25 +56,16 @@ class PardosanasPortalsParser(BaseParser):
         for retry in range(self.page_retry_limit):
             try:
                 data = await self.fetch_page(session, page)
-                flats_data = data["content"]["data"]
-                if not flats_data:
-                    logger.warning(
-                        f"No data found for {self.source.name} on page {page}.")
-                    return True
-                if await self.process_flats(flats_data, session):
-                    return True
+                try:
+                    return await self.process_flats(data["content"]["data"], session)
+                except Exception as e:
+                    logger.error(f"Error in process_flats(): {e}")
             except Exception as e:
                 if retry < self.page_retry_limit:
-                    delay = self.retry_base_delay * \
-                        (2 ** (retry-1))  # Exponential backoff
+                    delay = self.retry_base_delay * (2 ** (retry-1))
                     logger.warning(
                         f"Error on page {page} for {self.source.name}, retrying {retry + 1}/{self.page_retry_limit}: {e}")
                     await asyncio.sleep(delay)
-                else:
-                    # If all retries failed, log the error and stop
-                    logger.error(
-                        f"Failed to fetch page {page} for {self.source.name} after {self.page_retry_limit} retries: {e}")
-                    return True
 
     async def fetch_page(self, session: aiohttp.ClientSession, page: int) -> City24ResFlatsDict:
         url = "https://apipub.pp.lv/lv/api_user/v1/categories/3811/lots"
@@ -105,14 +96,20 @@ class PardosanasPortalsParser(BaseParser):
             return await response.json()
 
     async def process_flats(self, flats: List[Flat], session: aiohttp.ClientSession) -> bool:
-        for flat in flats:
+        if len(flats) == 0:
+            return True
+        for idx, flat in enumerate(flats):
             if not valid_date_published(flat["publishDate"]):
                 return True
             try:
                 await self.process_flat(flat, session)
             except Exception as e:
-                logger.error(e)
+                logger.error(
+                    f"[{idx}] Error processing flat {flat.get('id', UNKNOWN)}: {e}"
+                )
                 continue
+            finally:
+                await asyncio.sleep(0.2)
         return False
 
     async def process_flat(self, flat_data: Flat,  session: aiohttp.ClientSession):
