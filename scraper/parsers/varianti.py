@@ -7,7 +7,7 @@ from fake_useragent import UserAgent
 from scraper.parsers.flat.varianti import Varianti_Flat
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
-from scraper.database.crud import get_flat, get_subscribers, upsert_flat
+from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
 from scraper.parsers.base import UNKNOWN, BaseParser
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import TelegramBot
@@ -123,7 +123,7 @@ class VariantiParser(BaseParser):
 
         flat.set_img_data(img)
 
-        existing_flat = await get_flat(flat.id)
+        existing_flat = await find_flat_by_id(flat.id)
         matched_price = find_flat_price(flat.price, existing_flat)
 
         if existing_flat and matched_price:

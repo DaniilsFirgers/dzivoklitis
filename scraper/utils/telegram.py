@@ -9,7 +9,10 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.types import BufferedInputFile
 from aiogram.filters import Command
 from aiogram.types import BotCommand
-from scraper.database.crud import add_favorite, get_users, remove_favorite, get_favourites
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
+
+from scraper.database.crud import add_favorite, find_flat_by_url, get_users, remove_favorite, get_favourites
 from scraper.parsers.flat.base import FlatModel
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
@@ -19,6 +22,10 @@ from shared_models.price import Price
 class MessageType(Enum):
     FLATS = "flats"
     FAVOURITES = "favourites"
+
+
+class CheckFlatState(StatesGroup):
+    waiting_for_link = State()
 
 
 class TelegramBot:
@@ -37,6 +44,9 @@ class TelegramBot:
             self.send_favorites, Command("favorites"))
         self.dp.message.register(self.handle_start, Command("start"))
         self.dp.message.register(self.ping, Command("ping"))
+        self.dp.message.register(self.cmd_checkflat, Command("checkflat"))
+        self.dp.message.register(
+            self.receive_link, CheckFlatState.waiting_for_link)
 
     async def set_bot_commands(self):
         commands = [
@@ -44,8 +54,31 @@ class TelegramBot:
             BotCommand(command="favorites",
                        description="Apskatīt favorītu dzīvokļu sludinājumus"),
             BotCommand(command="ping", description="Pārbaudīt botu"),
+            BotCommand(command="checkflat",
+                       description="Pārbaudīt dzīvokļa sludinājuma saiti"),
         ]
         await self.bot.set_my_commands(commands)
+
+    async def cmd_checkflat(self, message: types.Message, state: FSMContext):
+        await message.answer("Lūdzu, nosūtiet dzīvokļa sludinājuma saiti, kuru vēlaties pārbaudīt.")
+        await state.set_state(CheckFlatState.waiting_for_link)
+
+    async def receive_link(self, message: types.Message, state: FSMContext):
+        link = message.text.strip()
+
+        if not link.startswith("http"):
+            await message.answer("Lūdzu, ievadiet derīgu saiti uz dzīvokli.")
+            return
+
+        flat_record = await find_flat_by_url(link)
+
+        if flat_record:
+            flat = FlatModel.from_orm(flat_record)
+            await self.send_flat_with_limiter(flat, flat_record.prices, message.from_user.id, True)
+        else:
+            await message.answer("Dzīvoklis ar šo saiti netika atrasts datubāzē.")
+
+        await state.clear()
 
     async def ping(self, message: types.Message):
         """Handles the /ping command."""
@@ -116,9 +149,9 @@ class TelegramBot:
 
     async def send_flat_with_limiter(self, flat: FlatModel, prev_prices: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Puts a flat update message into the rate limiter queue."""
-        await self.rate_limiter.add_request(lambda: self._send_flat_update_message(flat, prev_prices, tg_user_id, is_favourite))
+        await self.rate_limiter.add_request(lambda: self._send_flat_message(flat, prev_prices, tg_user_id, is_favourite))
 
-    async def _send_flat_update_message(self, flat: FlatModel, prices_info: List[Price], tg_user_id: int, is_favourite: bool = False):
+    async def _send_flat_message(self, flat: FlatModel, prices_info: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Sends a flat's update message to the user."""
 
         text = self.format_flat_msg(flat, prices_info, is_favourite)
@@ -152,7 +185,7 @@ class TelegramBot:
                 reply_markup=markup if markup else None
             )
 
-    def format_flat_msg(self, flat: FlatModel, prices_info: List[Price], is_favourite: bool = False) -> str:
+    def format_flat_msg(self, flat: FlatModel, prices_info: List[Price], show_trading_period: bool = False) -> str:
         """Generates the message text for a flat update."""
         prices_info = sorted(
             prices_info, key=lambda x: x.updated_at, reverse=False)
@@ -200,7 +233,7 @@ class TelegramBot:
             f"<b>Cena €</b>: {latest_price}\n"
         )
 
-        if is_favourite or len(prices_info) > 1:
+        if show_trading_period or len(prices_info) > 1:
             delta = datetime.now(timezone.utc) - first_record.updated_at
             active_for_days = ceil(delta.total_seconds() / 86400)
             text += f"<b>Dzīvoklis tirgojas</b>: {active_for_days} dienas\n"

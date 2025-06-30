@@ -4,7 +4,7 @@ import aiohttp
 from fake_useragent import UserAgent
 
 from scraper.utils.config import PpParserConfig, Source
-from scraper.database.crud import get_flat, get_subscribers, upsert_flat
+from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
 from scraper.parsers.flat.pp import PP_Flat
 from scraper.parsers.base import UNKNOWN, BaseParser
 from scraper.schemas.pp import City24ResFlatsDict, Flat, PriceType
@@ -122,7 +122,7 @@ class PardosanasPortalsParser(BaseParser):
 
         flat.set_img_data(img)
 
-        existing_flat = await get_flat(flat.id)
+        existing_flat = await find_flat_by_id(flat.id)
         matched_price = find_flat_price(flat.price, existing_flat)
 
         if existing_flat and matched_price:
