@@ -4,7 +4,7 @@ from bs4 import BeautifulSoup, ResultSet, Tag
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import Source, SsParserConfig
-from scraper.database.crud import get_subscribers, upsert_flat, get_flat
+from scraper.database.crud import get_subscribers, upsert_flat, find_flat_by_id
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.parsers.flat.ss import SS_Flat
@@ -138,7 +138,7 @@ class SludinajumuServissParser(BaseParser):
         if img is not None:
             flat.set_img_data(img)
 
-        existing_flat = await get_flat(flat.id)
+        existing_flat = await find_flat_by_id(flat.id)
         matched_price = find_flat_price(flat.price, existing_flat)
 
         if existing_flat and matched_price:

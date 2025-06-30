@@ -5,7 +5,7 @@ from fake_useragent import UserAgent
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import City24ParserConfig, Source
-from scraper.database.crud import get_flat, get_subscribers, upsert_flat
+from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
 from scraper.parsers.flat.city_24 import City24_Flat
 from scraper.parsers.base import UNKNOWN, BaseParser
 from scraper.utils.telegram import MessageType, TelegramBot
@@ -112,7 +112,7 @@ class City24Parser(BaseParser):
         if img is not None:
             flat.set_img_data(img)
 
-        existing_flat = await get_flat(flat.id)
+        existing_flat = await find_flat_by_id(flat.id)
         matched_price = find_flat_price(flat.price, existing_flat)
 
         if existing_flat and matched_price:
