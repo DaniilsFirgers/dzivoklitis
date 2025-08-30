@@ -86,28 +86,28 @@ class FlatsParser(metaclass=SingletonMeta):
             loop.add_signal_handler(sig, lambda: self.shutdown_event.set())
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            ss_sell.run(), loop), "cron", hour="*/2", minute=0, name="SS_Sell")
+            ss_sell.run(), loop), "cron", minute=0, name="SS_Sell")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            ss_rent.run(), loop), "cron", hour="*/2", minute=3, name="SS_Rent")
+            ss_rent.run(), loop), "cron",  minute=3, name="SS_Rent")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            city24_sell.run(), loop), "cron", hour="*/2", minute=6, name="City24_Sell")
+            city24_sell.run(), loop), "cron", minute=6, name="City24_Sell")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            city24_rent.run(), loop), "cron", hour="*/2", minute=9, name="City24_Rent")
+            city24_rent.run(), loop), "cron", minute=9, name="City24_Rent")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            pp_sell.run(), loop), "cron", hour="*/2", minute=12, name="PP_Sell")
+            pp_sell.run(), loop), "cron", minute=12, name="PP_Sell")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            pp_rent.run(), loop), "cron", hour="*/2", minute=15, name="PP_Rent")
+            pp_rent.run(), loop), "cron", minute=15, name="PP_Rent")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            varianti_sell.run(), loop), "cron", hour="*/2", minute=18, name="Varianti_Sell")
+            varianti_sell.run(), loop), "cron",  minute=18, name="Varianti_Sell")
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            varianti_rent.run(), loop), "cron", hour="*/2", minute=21, name="Varianti_Rent")
+            varianti_rent.run(), loop), "cron", minute=21, name="Varianti_Rent")
 
         # Ping users
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
