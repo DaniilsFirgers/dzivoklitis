@@ -19,6 +19,7 @@ GeoAlchemy2==0.17.0
 pyvips==2.2.3
 JSON-log-formatter==1.1.1
 cloudscraper==1.2.71
+brotli>=1.0.9
 
 # shared package
 ./packages/shared_models 
