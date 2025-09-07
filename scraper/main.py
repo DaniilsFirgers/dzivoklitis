@@ -46,7 +46,8 @@ class FlatsParser(metaclass=SingletonMeta):
 
     async def run(self):
         self.tg_rate_limiter.start()
-        asyncio.create_task(self.telegram_bot.start_polling())
+        # NOTE: comment out to heck if without long polling it will work better
+        # asyncio.create_task(self.telegram_bot.start_polling())
         await postgres_instance.init_db()
 
         self.scheduler.configure(timezone=pytz.timezone("Europe/Riga"))
