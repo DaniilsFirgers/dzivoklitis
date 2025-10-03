@@ -98,17 +98,18 @@ class FlatsParser(metaclass=SingletonMeta):
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
             city24_rent.run(), loop), "cron", minute=9, name="City24_Rent")
 
-        self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            pp_sell.run(), loop), "cron", minute=12, name="PP_Sell")
+        # NOTE: commented out as of 03.10.2025
+        # self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
+        #     pp_sell.run(), loop), "cron", minute=12, name="PP_Sell")
 
-        self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            pp_rent.run(), loop), "cron", minute=15, name="PP_Rent")
+        # self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
+        #     pp_rent.run(), loop), "cron", minute=15, name="PP_Rent")
 
-        self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            varianti_sell.run(), loop), "cron",  minute=18, name="Varianti_Sell")
+        # self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
+        #     varianti_sell.run(), loop), "cron",  minute=18, name="Varianti_Sell")
 
-        self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
-            varianti_rent.run(), loop), "cron", minute=21, name="Varianti_Rent")
+        # self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
+        #     varianti_rent.run(), loop), "cron", minute=21, name="Varianti_Rent")
 
         # Ping users
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
