@@ -1,7 +1,7 @@
 import asyncio
 from typing import List, Optional
 import aiohttp
-from fake_useragent import UserAgent
+from scraper.utils.user_agent import user_agent
 
 from scraper.utils.config import PpParserConfig, Source
 from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
@@ -21,7 +21,7 @@ class PardosanasPortalsParser(BaseParser):
         self.original_city_code = config.city_code
         self.city_name = self.cities[self.original_city_code]
         self.telegram_bot = telegram_bot
-        self.user_agent = UserAgent()
+        self.user_agent = user_agent
         self.img_downloader = ImageDownloader()
         self.page_retry_limit = 3
         self.retry_base_delay = 2

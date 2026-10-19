@@ -2,10 +2,10 @@ import aiohttp
 import asyncio
 import pyvips
 from typing import Optional
-from fake_useragent import UserAgent
 
 from scraper.utils.locked_scraper import LockedScraper
 from scraper.utils.logger import logger
+from scraper.utils.user_agent import user_agent
 
 # libvips caches recent operations (~100MB by default); in a long-running
 # process that only grows RSS, so disable it
@@ -15,7 +15,7 @@ pyvips.cache_set_max(0)
 class ImageDownloader:
     def __init__(self):
         self.headers = {
-            "User-Agent": UserAgent().random,
+            "User-Agent": user_agent.random,
             "Accept-Encoding": "gzip, deflate, br, zstd",
             "Accept-Language": "en-US,en;q=0.9",
         }
