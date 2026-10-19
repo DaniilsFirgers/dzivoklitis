@@ -5,15 +5,16 @@ from fake_useragent import UserAgent
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import City24ParserConfig, Source
-from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
+from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
 from scraper.parsers.flat.city_24 import City24_Flat
-from scraper.parsers.base import UNKNOWN, BaseParser
+from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.schemas.city_24 import Flat
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price, get_start_of_day
+from scraper.utils.meta import get_start_of_day
 from urllib.parse import urlencode
 from scraper.utils.img import ImageDownloader
+from scraper.utils.locked_scraper import LockedScraper
 
 
 class City24Parser(BaseParser):
@@ -25,7 +26,9 @@ class City24Parser(BaseParser):
         self.user_agent = UserAgent()
         self.items_per_page = 25
         self.max_consecutive_errors = 5
-        self.scraper = cloudscraper.create_scraper(disableCloudflareV1=True)
+        # shared by page and image requests; LockedScraper keeps it to one request at a time
+        self.scraper = LockedScraper(
+            cloudscraper.create_scraper(disableCloudflareV1=True))
         self.img_downloader = ImageDownloader()
 
     def build_headers(self):
@@ -63,13 +66,14 @@ class City24Parser(BaseParser):
             headers = self.build_headers()
 
             try:
-                # Use asyncio.to_thread to not block event loop
-                response = await asyncio.to_thread(self.scraper.get, url, headers=headers, timeout=10)
+                # runs in a worker thread so the event loop isn't blocked
+                response = await self.scraper.get(url, headers=headers, timeout=10)
 
                 if response.status_code != 200:
                     logger.error(
                         f"Request failed with status code {response.status_code}")
                     error_count += 1
+                    self.stats.page_errors += 1
                     if error_count >= self.max_consecutive_errors:
                         logger.error(f"Too many consecutive errors. Stopping.")
                         break
@@ -85,16 +89,17 @@ class City24Parser(BaseParser):
                 results = await asyncio.gather(*[self.process_flat(flat) for flat in flats], return_exceptions=True)
                 for result in results:
                     if isinstance(result, Exception):
-                        logger.error(f"Error processing flat: {result}")
+                        logger.error("Error processing flat", exc_info=result)
 
                 if len(flats) < self.items_per_page:
                     logger.info(
                         f"Completed scraping {self.city_name} at page {page}")
                     break
 
-            except Exception as e:
-                logger.error(f"Error fetching page {page}: {e}")
+            except Exception:
+                logger.exception(f"Error fetching page {page}")
                 error_count += 1
+                self.stats.page_errors += 1
                 if error_count >= self.max_consecutive_errors:
                     logger.error(f"Too many consecutive errors. Stopping.")
                     break
@@ -103,23 +108,29 @@ class City24Parser(BaseParser):
             await asyncio.sleep(1)
 
     async def process_flat(self, flat_data: Flat) -> None:
+        self.stats.seen += 1
+        try:
+            flat = City24_Flat.from_raw(
+                self.deal_type, flat_data, self.city_name, self.flat_series, self.districts)
+        except INVALID_LISTING_ERRORS as e:
+            self.stats.invalid += 1
+            logger.warning(
+                f"Skipping invalid {self.source.name} listing {flat_data.get('friendly_id', UNKNOWN)}: {e!r}")
+            return
 
-        flat = City24_Flat.from_raw(
-            self.deal_type, flat_data, self.city_name, self.flat_series, self.districts)
+        # Skip already known flat/price pairs before doing any image work
+        if await flat_exists(flat.id, flat.price):
+            self.stats.known += 1
+            return
 
         img = await self.img_downloader.download(
             flat.get_img_url(), scraper=self.scraper)
         if img is not None:
             flat.set_img_data(img)
 
-        existing_flat = await find_flat_by_id(flat.id)
-        matched_price = find_flat_price(flat.price, existing_flat)
-
-        if existing_flat and matched_price:
-            return
-
         flat_orm = flat.to_orm()
         added_flat = await upsert_flat(flat_orm, flat.price)
+        self.stats.saved += 1
 
         subscribers = await get_subscribers(
             self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
@@ -129,8 +140,8 @@ class City24Parser(BaseParser):
 
         try:
             updated_flat_model = flat.from_orm(added_flat)
-        except Exception as e:
-            logger.error(f"Error converting flat to model: {e}")
+        except Exception:
+            logger.exception("Error converting flat to model")
             return
 
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)
