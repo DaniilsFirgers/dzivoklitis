@@ -3,9 +3,13 @@ import asyncio
 import pyvips
 from typing import Optional
 from fake_useragent import UserAgent
-from cloudscraper import CloudScraper
 
+from scraper.utils.locked_scraper import LockedScraper
 from scraper.utils.logger import logger
+
+# libvips caches recent operations (~100MB by default); in a long-running
+# process that only grows RSS, so disable it
+pyvips.cache_set_max(0)
 
 
 class ImageDownloader:
@@ -24,25 +28,25 @@ class ImageDownloader:
                         f"[IMG] AIOHTTP failed ({response.status}): {url}")
                     return
                 return await response.read()
-        except Exception as e:
-            logger.exception(f"[IMG] AIOHTTP error for {url}: {e}")
+        except Exception:
+            logger.exception(f"[IMG] AIOHTTP error for {url}")
             return None
 
-    async def _fetch_with_cloudscraper(self, url: str, scraper: CloudScraper) -> Optional[bytes]:
+    async def _fetch_with_cloudscraper(self, url: str, scraper: LockedScraper) -> Optional[bytes]:
         extended_headers = {
             **self.headers,
             "Connection": "keep-alive",
         }
 
         try:
-            response = await asyncio.to_thread(scraper.get, url, headers=extended_headers, timeout=10, stream=True)
+            response = await scraper.get(url, headers=extended_headers, timeout=10)
             if response.status_code != 200:
                 logger.warning(
                     f"[IMG] CloudScraper failed ({response.status_code}): {url}")
                 return None
             return response.content
-        except Exception as e:
-            logger.exception(f"[IMG] CloudScraper error for {url}: {e}")
+        except Exception:
+            logger.exception(f"[IMG] CloudScraper error for {url}")
             return None
 
     def _process_image(self, img_data: bytes, size: int = 303) -> Optional[bytes]:
@@ -50,8 +54,8 @@ class ImageDownloader:
             image = pyvips.Image.new_from_buffer(img_data, "")
             image = image.thumbnail_image(size)
             return image.write_to_buffer(".jpg")
-        except Exception as e:
-            logger.exception(f"[IMG] Image processing failed: {e}")
+        except Exception:
+            logger.exception("[IMG] Image processing failed")
             return None
 
     async def download(
@@ -59,7 +63,7 @@ class ImageDownloader:
         url: str,
         size: int = 303,
         session: Optional[aiohttp.ClientSession] = None,
-        scraper: Optional[CloudScraper] = None
+        scraper: Optional[LockedScraper] = None
     ) -> Optional[bytes]:
         if not url:
             logger.debug("Empty image URL passed to download()")
@@ -78,4 +82,4 @@ class ImageDownloader:
         if not img_data:
             return None
 
-        return self._process_image(img_data, size)
+        return await asyncio.to_thread(self._process_image, img_data, size)

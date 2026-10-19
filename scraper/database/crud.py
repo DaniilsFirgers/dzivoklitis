@@ -1,7 +1,7 @@
 from datetime import datetime
 from sqlalchemy.future import select
 from sqlalchemy.orm import joinedload
-from sqlalchemy import cast
+from sqlalchemy import cast, update
 from sqlalchemy.dialects.postgresql import NUMRANGE
 
 from shared_models import User, Price, Favourite, Flat, Filter
@@ -40,9 +40,9 @@ async def flat_exists(flat_id: str, price: int) -> bool:
         query = select(Price).where(
             Price.flat_id == flat_id,
             Price.price == price
-        )
+        ).limit(1)
         result = await db.execute(query)
-        return result.scalar_one_or_none() is not None
+        return result.scalars().first() is not None
 
 
 async def find_flat_by_id(flat_id: str) -> Flat | None:
@@ -163,3 +163,15 @@ async def get_subscribers(
 
         result = await db.execute(query)
         return result.scalars().all()
+
+
+async def deactivate_user_filters(tg_user_id: int) -> int:
+    """Deactivate all active filters of a user. Returns the number of filters deactivated."""
+    async with postgres_instance.SessionLocal() as db:
+        result = await db.execute(
+            update(Filter)
+            .where(Filter.tg_user_id == tg_user_id, Filter.is_active == True)
+            .values(is_active=False)
+        )
+        await db.commit()
+        return result.rowcount

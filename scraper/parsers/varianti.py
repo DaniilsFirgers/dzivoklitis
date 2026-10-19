@@ -7,13 +7,13 @@ from fake_useragent import UserAgent
 from scraper.parsers.flat.varianti import Varianti_Flat
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
-from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
-from scraper.parsers.base import UNKNOWN, BaseParser
+from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
+from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import TelegramBot
 from scraper.schemas.varianti import Flat, VariantiRes
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price, get_start_of_day
+from scraper.utils.meta import get_start_of_day
 
 
 class VariantiParser(BaseParser):
@@ -66,6 +66,7 @@ class VariantiParser(BaseParser):
             try:
                 async with session.post(url, json=params, headers=headers, timeout=10) as response:
                     if response.status != 200:
+                        self.stats.page_errors += 1
                         logger.error(
                             f"Request failed with status code {response.status} and status text {response}")
                         return
@@ -73,25 +74,31 @@ class VariantiParser(BaseParser):
                     varianti_res: VariantiRes = await response.json()
 
                     if not varianti_res:
+                        self.stats.page_errors += 1
                         logger.error(
                             f"No data found for {self.original_city_code}")
                         return
 
-                    if varianti_res["result"]["list"] is None:
-                        logger.info(
-                            f"No flats found for {self.original_city_code}")
-                        return
-
-                    if len(varianti_res["errorDescriptions"]):
+                    # check errors first: an error response may come without a "result"
+                    if varianti_res.get("errorDescriptions"):
+                        self.stats.page_errors += 1
                         logger.error(
                             f"Error fetching data for {self.original_city_code} - {varianti_res['errorDescriptions']}")
                         return
 
-                    await self.process_flats(varianti_res["result"]["list"], session, internal_district_name)
+                    flats = (varianti_res.get("result") or {}).get("list")
+                    if flats is None:
+                        logger.info(
+                            f"No flats found for {self.original_city_code}")
+                        return
 
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                logger.error(
-                    f"Error fetching data for {self.original_city_code}: {e}")
+                    await self.process_flats(flats, session, internal_district_name)
+
+            # ValueError covers an invalid JSON body
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                self.stats.page_errors += 1
+                logger.exception(
+                    f"Error fetching data for {self.original_city_code}")
                 return
 
     async def process_flats(self, flats: List[Flat], session: aiohttp.ClientSession, district_name: str):
@@ -102,35 +109,41 @@ class VariantiParser(BaseParser):
             try:
                 if await self.process_flat(flat, session, district_name):
                     break
-            except Exception as e:
-                logger.error(f"Error processing flat: {e}")
+            except Exception:
+                logger.exception("Error processing flat")
                 continue
 
     async def process_flat(self, flat_data: Flat, session: aiohttp.ClientSession, district_name: str) -> bool:
         """Process and validate each flat"""
-
-        flat = Varianti_Flat.from_raw(
-            flat_data, self.city_name, self.deal_type, district_name, self.flat_series)
+        self.stats.seen += 1
+        try:
+            flat = Varianti_Flat.from_raw(
+                flat_data, self.city_name, self.deal_type, district_name, self.flat_series)
+        except INVALID_LISTING_ERRORS as e:
+            self.stats.invalid += 1
+            logger.warning(f"Skipping invalid {self.source.name} listing: {e!r}")
+            return
 
         if get_start_of_day() > int(flat.created_at.timestamp()):
+            self.stats.skipped += 1
             logger.info(
                 f"Flat update time of {flat.created_at} is older than today's start of day"
             )
             return True
+
+        # Skip already known flat/price pairs before doing any image work
+        if await flat_exists(flat.id, flat.price):
+            self.stats.known += 1
+            return
 
         img = await self.img_downloader.download(
             flat.get_img_url(), session=session)
 
         flat.set_img_data(img)
 
-        existing_flat = await find_flat_by_id(flat.id)
-        matched_price = find_flat_price(flat.price, existing_flat)
-
-        if existing_flat and matched_price:
-            return
-
         flat_orm = flat.to_orm()
         added_flat = await upsert_flat(flat_orm, flat.price)
+        self.stats.saved += 1
 
         subscribers = await get_subscribers(
             self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
@@ -140,8 +153,8 @@ class VariantiParser(BaseParser):
 
         try:
             updated_flat_model = flat.from_orm(added_flat)
-        except Exception as e:
-            logger.error(f"Error converting flat to model: {e}")
+        except Exception:
+            logger.exception("Error converting flat to model")
             return
 
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)

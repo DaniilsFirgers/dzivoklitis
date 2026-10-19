@@ -1,17 +1,17 @@
 import asyncio
-from typing import List
+from typing import List, Optional
 import aiohttp
 from fake_useragent import UserAgent
 
 from scraper.utils.config import PpParserConfig, Source
-from scraper.database.crud import find_flat_by_id, get_subscribers, upsert_flat
+from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
 from scraper.parsers.flat.pp import PP_Flat
-from scraper.parsers.base import UNKNOWN, BaseParser
+from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.schemas.pp import City24ResFlatsDict, Flat, PriceType
 from scraper.schemas.shared import DealType
 from scraper.utils.img import ImageDownloader
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price, valid_date_published
+from scraper.utils.meta import valid_date_published
 from scraper.utils.telegram import TelegramBot
 
 
@@ -25,6 +25,10 @@ class PardosanasPortalsParser(BaseParser):
         self.img_downloader = ImageDownloader()
         self.page_retry_limit = 3
         self.retry_base_delay = 2
+        # pages are sorted newest first and we stop at the first old listing,
+        # so these only matter when something goes wrong
+        self.max_pages = 50
+        self.max_consecutive_page_failures = 3
 
     async def scrape(self) -> None:
         """Scrape flats from pp.lv asynchronously."""
@@ -35,37 +39,57 @@ class PardosanasPortalsParser(BaseParser):
 
     async def scrape_city(self, session: aiohttp.ClientSession):
         """Scrape pages sequentially without concurrency to avoid session issues."""
-        page = 1
+        consecutive_failures = 0
 
-        while True:
+        for page in range(1, self.max_pages + 1):
+            data = await self.fetch_page_with_retry(session, page)
+
+            if data is None:
+                self.stats.page_errors += 1
+                consecutive_failures += 1
+                if consecutive_failures >= self.max_consecutive_page_failures:
+                    logger.error(
+                        f"{self.label}: giving up after {consecutive_failures} failed pages in a row (last page {page})")
+                    return
+                continue
+
+            consecutive_failures = 0
+
             try:
-                if await self.fetch_process_page(session, page):
-                    logger.info(
-                        f"Stopping scraping {self.source.name} for {self.deal_type.name} on page {page} due to end condition."
-                    )
-                    break
-            except Exception as e:
-                logger.error(e)
-            finally:
-                await asyncio.sleep(0.3)
+                flats = data["content"]["data"]
+            except (KeyError, TypeError):
+                # the API changed shape, every following page will fail the same way
+                self.stats.page_errors += 1
+                logger.error(
+                    f"{self.label}: unexpected response format on page {page}, stopping")
+                return
 
-            page += 1
+            if await self.process_flats(flats, session):
+                logger.info(
+                    f"Stopping scraping {self.source.name} for {self.deal_type.name} on page {page} due to end condition.")
+                return
 
-    async def fetch_process_page(self, session: aiohttp.ClientSession, page: int) -> bool:
-        """Fetch and process a single page under retries protection."""
-        for retry in range(self.page_retry_limit):
+            await asyncio.sleep(0.3)
+
+        logger.warning(
+            f"{self.label}: reached the {self.max_pages} page limit, stopping")
+
+    async def fetch_page_with_retry(self, session: aiohttp.ClientSession, page: int) -> Optional[City24ResFlatsDict]:
+        """Fetch a single page, retrying with exponential backoff. Returns None if all attempts fail."""
+        for attempt in range(1, self.page_retry_limit + 1):
             try:
-                data = await self.fetch_page(session, page)
-                try:
-                    return await self.process_flats(data["content"]["data"], session)
-                except Exception as e:
-                    logger.error(f"Error in process_flats(): {e}")
-            except Exception as e:
-                if retry < self.page_retry_limit:
-                    delay = self.retry_base_delay * (2 ** (retry-1))
+                return await self.fetch_page(session, page)
+            # ValueError covers an invalid JSON body
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+                if attempt == self.page_retry_limit:
                     logger.warning(
-                        f"Error on page {page} for {self.source.name}, retrying {retry + 1}/{self.page_retry_limit}: {e}")
-                    await asyncio.sleep(delay)
+                        f"{self.label}: page {page} failed after {attempt} attempts: {e!r}")
+                    return None
+
+                delay = self.retry_base_delay * 2 ** (attempt - 1)
+                logger.warning(
+                    f"{self.label}: page {page} attempt {attempt}/{self.page_retry_limit} failed: {e!r}, retrying in {delay}s")
+                await asyncio.sleep(delay)
 
     async def fetch_page(self, session: aiohttp.ClientSession, page: int) -> City24ResFlatsDict:
         url = "https://apipub.pp.lv/lv/api_user/v1/categories/3811/lots"
@@ -90,9 +114,7 @@ class PardosanasPortalsParser(BaseParser):
         }
 
         async with session.get(url, headers=headers, params=params, timeout=10) as response:
-            if response.status != 200:
-                raise Exception(
-                    f"Request failed with status {response.status}")
+            response.raise_for_status()
             return await response.json()
 
     async def process_flats(self, flats: List[Flat], session: aiohttp.ClientSession) -> bool:
@@ -103,10 +125,9 @@ class PardosanasPortalsParser(BaseParser):
                 return True
             try:
                 await self.process_flat(flat, session)
-            except Exception as e:
-                logger.error(
-                    f"[{idx}] Error processing flat {flat.get('id', UNKNOWN)}: {e}"
-                )
+            except Exception:
+                logger.exception(
+                    f"[{idx}] Error processing flat {flat.get('id', UNKNOWN)}")
                 continue
             finally:
                 await asyncio.sleep(0.2)
@@ -114,22 +135,29 @@ class PardosanasPortalsParser(BaseParser):
 
     async def process_flat(self, flat_data: Flat,  session: aiohttp.ClientSession):
         """Process and validate each flat."""
-        flat = PP_Flat.from_raw(self.deal_type, flat_data,
-                                self.city_name, self.flat_series, self.districts)
+        self.stats.seen += 1
+        try:
+            flat = PP_Flat.from_raw(self.deal_type, flat_data,
+                                    self.city_name, self.flat_series, self.districts)
+        except INVALID_LISTING_ERRORS as e:
+            self.stats.invalid += 1
+            logger.warning(
+                f"Skipping invalid {self.source.name} listing {flat_data.get('id', UNKNOWN)}: {e!r}")
+            return
+
+        # Skip already known flat/price pairs before doing any image work
+        if await flat_exists(flat.id, flat.price):
+            self.stats.known += 1
+            return
 
         img = await self.img_downloader.download(
             flat.format_img_url(), session=session)
 
         flat.set_img_data(img)
 
-        existing_flat = await find_flat_by_id(flat.id)
-        matched_price = find_flat_price(flat.price, existing_flat)
-
-        if existing_flat and matched_price:
-            return
-
         flat_orm = flat.to_orm()
         added_flat = await upsert_flat(flat_orm, flat.price)
+        self.stats.saved += 1
 
         subscribers = await get_subscribers(
             self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
@@ -139,8 +167,8 @@ class PardosanasPortalsParser(BaseParser):
 
         try:
             updated_flat_model = flat.from_orm(added_flat)
-        except Exception as e:
-            logger.error(f"Error converting flat to model: {e}")
+        except Exception:
+            logger.exception("Error converting flat to model")
             return
 
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)

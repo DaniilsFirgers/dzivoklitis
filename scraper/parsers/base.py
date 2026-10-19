@@ -1,5 +1,7 @@
 import json
-from typing import Dict
+import time
+from dataclasses import dataclass
+from typing import Dict, Optional
 import asyncio
 
 from scraper.schemas.shared import DealType
@@ -8,6 +10,36 @@ from scraper.utils.logger import logger
 
 UNKNOWN = "Nezināms"
 
+# Errors raised while turning a raw listing into a flat. These mean the site sent
+# data we can't use (missing fields, failed validation), not a bug in our code.
+# pydantic's ValidationError is a ValueError subclass.
+INVALID_LISTING_ERRORS = (ValueError, KeyError, TypeError,
+                          AttributeError, IndexError)
+
+# Alert the admin when at least this share of listings in a run failed
+FAILURE_RATE_ALERT_THRESHOLD = 0.3
+MIN_LISTINGS_FOR_RATE_ALERT = 10
+
+
+@dataclass
+class RunStats:
+    """Counters for a single scrape run."""
+    seen: int = 0  # listings that reached process_flat
+    invalid: int = 0  # listings the site sent in a shape we can't parse
+    skipped: int = 0  # listings intentionally ignored (e.g. too old)
+    known: int = 0  # flat/price pair already in the db
+    saved: int = 0  # new flats or price changes written to the db
+    page_errors: int = 0  # page/API requests that failed after retries
+
+    @property
+    def failed(self) -> int:
+        """Listings that raised an unexpected error before being saved."""
+        return self.seen - self.invalid - self.skipped - self.known - self.saved
+
+    def __str__(self) -> str:
+        return (f"seen={self.seen} saved={self.saved} known={self.known} skipped={self.skipped} "
+                f"invalid={self.invalid} failed={self.failed} page_errors={self.page_errors}")
+
 
 class BaseParser:
     def __init__(self, source: Source, deal_type: DealType):
@@ -15,9 +47,67 @@ class BaseParser:
         self.deal_type = deal_type
         self.cities, self.districts, self.flat_series, self.platform_deal_type = self.get_settings()
         self.semaphore = asyncio.Semaphore(15)
+        self.stats = RunStats()
+        self._scrape_task: asyncio.Task | None = None
+        self._last_run_healthy = True
+
+    @property
+    def label(self) -> str:
+        return f"{self.source.name} {self.deal_type.value}"
 
     async def run(self):
-        asyncio.create_task(self.scrape())
+        if self._scrape_task is not None and not self._scrape_task.done():
+            logger.warning(f"{self.label} previous run still in progress, skipping")
+            return
+        # keep a reference so the task isn't garbage collected mid-run
+        self._scrape_task = asyncio.create_task(self._scrape_with_report())
+
+    async def _scrape_with_report(self) -> None:
+        """Run a scrape, then log a summary and alert the admin when the parser breaks or recovers."""
+        self.stats = RunStats()
+        started = time.monotonic()
+        error: Optional[Exception] = None
+
+        try:
+            await self.scrape()
+        except asyncio.CancelledError:
+            logger.warning(f"{self.label} scrape was cancelled")
+            raise
+        except Exception as e:
+            error = e
+            logger.exception(f"{self.label} scrape failed")
+
+        logger.info(
+            f"{self.label} run finished in {time.monotonic() - started:.0f}s: {self.stats}")
+
+        problem = self._find_problem(error)
+        if problem and self._last_run_healthy:
+            await self._alert_admin(f"⚠️ {self.label} scraper problem: {problem}\n{self.stats}")
+        elif not problem and not self._last_run_healthy:
+            await self._alert_admin(f"✅ {self.label} scraper recovered\n{self.stats}")
+        self._last_run_healthy = problem is None
+
+    def _find_problem(self, error: Optional[Exception]) -> Optional[str]:
+        """Return a short description of what went wrong in the last run, or None if it looks healthy."""
+        if error is not None:
+            return f"crashed with {error!r}"
+
+        s = self.stats
+        if s.seen == 0 and s.page_errors > 0:
+            return f"no listings scraped, {s.page_errors} page request(s) failed"
+
+        broken = s.invalid + s.failed
+        if s.seen >= MIN_LISTINGS_FOR_RATE_ALERT and broken / s.seen > FAILURE_RATE_ALERT_THRESHOLD:
+            return f"{broken}/{s.seen} listings could not be processed"
+
+        return None
+
+    async def _alert_admin(self, text: str) -> None:
+        # subclasses set self.telegram_bot; not imported here to avoid a circular import
+        try:
+            await self.telegram_bot.notify_admin(text)
+        except Exception:
+            logger.exception(f"{self.label} failed to alert admin")
 
     def get_settings(self) -> tuple[Dict[str, str], Dict[str, str], Dict[str, str], str]:
         """Get the settings from the settings.json file.

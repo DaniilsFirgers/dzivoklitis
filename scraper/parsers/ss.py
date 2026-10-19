@@ -4,13 +4,12 @@ from bs4 import BeautifulSoup, ResultSet, Tag
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import Source, SsParserConfig
-from scraper.database.crud import get_subscribers, upsert_flat, find_flat_by_id
+from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.parsers.flat.ss import SS_Flat
-from scraper.parsers.base import BaseParser
+from scraper.parsers.base import INVALID_LISTING_ERRORS, BaseParser
 from scraper.utils.logger import logger
-from scraper.utils.meta import find_flat_price
 
 
 FLAT_DESCRIPTION_SELECTOR = "a.am"
@@ -38,16 +37,19 @@ class SludinajumuServissParser(BaseParser):
                     if response.status != 200:
                         logger.error(
                             f"Failed to fetch page {url} - Status: {response.status}")
+                        self.stats.page_errors += 1
                         return None
                     page_res = await response.text()
                     return page_res
-            except aiohttp.ClientError as e:
-                logger.info(
-                    f"Failed to fetch page {url} - {e}. Retrying {retry + 1}/{retries}")
+            # a total timeout raises asyncio.TimeoutError, which is not an aiohttp.ClientError
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                logger.warning(
+                    f"Failed to fetch page {url} - {e!r}. Attempt {retry + 1}/{retries}")
                 if retry < retries - 1:
                     await asyncio.sleep(delay)
-                else:
-                    return None
+
+        self.stats.page_errors += 1
+        return None
 
     async def scrape_district(self, session: aiohttp.ClientSession, original_district: str, district: str):
         """Scrape all pages of a given district asynchronously with request limits."""
@@ -71,7 +73,7 @@ class SludinajumuServissParser(BaseParser):
         for result in results:
             if isinstance(result, Exception):
                 logger.error(
-                    f"Error processing page in {self.source.name}: {result}")
+                    f"Error processing page in {self.source.name}", exc_info=result)
 
     def extract_page_numbers(self, soup: BeautifulSoup) -> list[int]:
         """Extracts pagination page numbers from a BeautifulSoup object safely."""
@@ -121,7 +123,7 @@ class SludinajumuServissParser(BaseParser):
         for result in results:
             if isinstance(result, Exception):
                 logger.error(
-                    f"Error processing flat in {self.source.name}: {result}")
+                    f"Error processing flat in {self.source.name}", exc_info=result)
 
     def build_page_url(self, district: str, page: int | None = None) -> str:
         base = f"https://www.ss.lv/real-estate/flats/{self.original_city_name}/{district}/{self.look_back_arg}/{self.platform_deal_type}/"
@@ -131,21 +133,27 @@ class SludinajumuServissParser(BaseParser):
 
     async def process_flat(self, description: Tag, street_info: tuple[Tag], img_url: str, district: str, session: aiohttp.ClientSession):
         """Process a single flat description and store it in the database."""
-        flat = SS_Flat.from_raw(
-            self.deal_type, street_info, self.flat_series, district, self.city_name, description)
+        self.stats.seen += 1
+        try:
+            flat = SS_Flat.from_raw(
+                self.deal_type, street_info, self.flat_series, district, self.city_name, description)
+        except INVALID_LISTING_ERRORS as e:
+            self.stats.invalid += 1
+            logger.warning(f"Skipping invalid {self.source.name} listing: {e!r}")
+            return
+
+        # Skip already known flat/price pairs before doing any image work
+        if await flat_exists(flat.id, flat.price):
+            self.stats.known += 1
+            return
 
         img = await self.img_downloader.download(img_url, session=session)
         if img is not None:
             flat.set_img_data(img)
 
-        existing_flat = await find_flat_by_id(flat.id)
-        matched_price = find_flat_price(flat.price, existing_flat)
-
-        if existing_flat and matched_price:
-            return
-
         flat_orm = flat.to_orm()
         added_flat = await upsert_flat(flat_orm, flat.price)
+        self.stats.saved += 1
 
         subscribers = await get_subscribers(
             self.city_name, flat.district, self.deal_type, rooms=flat.rooms, area=flat.area, price=flat.price, floor=flat.floor)
@@ -155,8 +163,8 @@ class SludinajumuServissParser(BaseParser):
 
         try:
             updated_flat_model = flat.from_orm(added_flat)
-        except Exception as e:
-            logger.error(f"Error converting flat to model: {e}")
+        except Exception:
+            logger.exception("Error converting flat to model")
             return
 
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)
@@ -171,7 +179,7 @@ class SludinajumuServissParser(BaseParser):
             for result in results:
                 if isinstance(result, Exception):
                     logger.error(
-                        f"Error scraping district in {self.source.name}: {result}")
+                        f"Error scraping district in {self.source.name}", exc_info=result)
 
     def get_image_url(self, image_urls: ResultSet[Tag], i: int) -> str | None:
         if not image_urls or i >= len(image_urls):

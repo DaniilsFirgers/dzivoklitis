@@ -30,8 +30,8 @@ def safe_int(value: Optional[str]) -> Optional[int]:
         if value is None:
             return None
         return int(value)
-    except ValueError as e:
-        logger.error(f"Error parsing int: {e}")
+    except ValueError:
+        logger.exception("Error parsing int")
         return None
 
 
@@ -41,8 +41,8 @@ def safe_float(value: Optional[str], ndigits: int = 1) -> float:
         if value is None:
             return 0.0
         return round(float(value), ndigits)
-    except ValueError as e:
-        logger.error(f"Error parsing float: {e}")
+    except ValueError:
+        logger.exception("Error parsing float")
         return 0.0
 
 
@@ -52,8 +52,8 @@ def safe_decimal(value: str | int | float) -> Optional[Decimal]:
         if isinstance(value, float):
             value = str(value)
         return Decimal(value)
-    except (ValueError, TypeError, ArithmeticError) as e:
-        logger.error(f"Error parsing Decimal: {e}")
+    except (ValueError, TypeError, ArithmeticError):
+        logger.exception("Error parsing Decimal")
         return None
 
 
@@ -88,8 +88,8 @@ async def get_coordinates(city: str, street: str) -> Optional[Coordinates]:
             f"Found coordinates for {street} in {city}: {location.latitude}, {location.longitude}")
         return Coordinates(location.latitude, location.longitude)
 
-    except Exception as e:
-        logger.error(f"Error during geocoding: {e}")
+    except Exception:
+        logger.exception("Error during geocoding")
         return None
 
 
