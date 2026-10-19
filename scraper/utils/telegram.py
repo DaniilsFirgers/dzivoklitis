@@ -3,20 +3,25 @@ from enum import Enum
 from math import ceil
 import os
 import asyncio
-from typing import List, Optional
+from typing import Awaitable, Callable, List, Optional
 
 from aiogram import Bot, Dispatcher, types, F
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import BufferedInputFile
 from aiogram.filters import Command
 from aiogram.types import BotCommand
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
-from scraper.database.crud import add_favorite, find_flat_by_url, get_users, remove_favorite, get_favourites
+from scraper.database.crud import add_favorite, deactivate_user_filters, find_flat_by_url, get_users, remove_favorite, get_favourites
 from scraper.parsers.flat.base import FlatModel
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
 from shared_models.price import Price
+
+
+# How many times to retry a message after Telegram asks us to slow down
+MAX_RATE_LIMIT_RETRIES = 3
 
 
 class MessageType(Enum):
@@ -97,9 +102,9 @@ class TelegramBot:
             try:
                 await self.send_text_msg_with_limiter(
                     "Bots ir aktīvs! ✅", user.tg_user_id)
-            except Exception as e:
-                logger.error(
-                    f"Error sending ping to user {user.tg_user_id}: {e}")
+            except Exception:
+                logger.exception(
+                    f"Error sending ping to user {user.tg_user_id}")
 
     async def handle_add_to_favorites(self, call: types.CallbackQuery):
         """Handles adding a flat to favorites."""
@@ -110,8 +115,8 @@ class TelegramBot:
                 await self.bot.answer_callback_query(call.id, "Dzīvoklis tika pievienots favorītiem ❤️")
             else:
                 await self.bot.answer_callback_query(call.id, "Dzīvoklis jau ir starp favorītiem ❤️")
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception("Error adding a flat to favorites")
             await self.bot.answer_callback_query(call.id, "Error adding a flat to favorites 😢")
 
     async def handle_remove_from_favorites(self, call: types.CallbackQuery):
@@ -120,13 +125,42 @@ class TelegramBot:
             id = call.data.split(":")[1]
             await remove_favorite(id, call.from_user.id)
             await self.bot.answer_callback_query(call.id, "Dzīvokļa sludinājums izdzēsts no favorītiem 🗑️")
-        except Exception as e:
-            logger.error(f"Error removing a flat from favorites: {e}")
+        except Exception:
+            logger.exception("Error removing a flat from favorites")
             await self.bot.answer_callback_query(call.id, "Kļūda, dzēšot dzīvokļa sludinājumu no favorītiem 😢")
 
     async def send_text_msg_with_limiter(self, message: str, tg_user_id: int):
         """Sends a message to the user."""
-        await self.rate_limiter.add_request(lambda: self._send_text_message(message, tg_user_id))
+        await self.rate_limiter.add_request(
+            lambda: self._send_safely(tg_user_id, lambda: self._send_text_message(message, tg_user_id)))
+
+    async def notify_admin(self, text: str):
+        """Sends a plain text message to the admin, if ADMIN_TELEGRAM_ID is set."""
+        admin_id = os.getenv("ADMIN_TELEGRAM_ID")
+        if admin_id is None:
+            return
+        # plain text: error descriptions can contain characters that break Markdown/HTML parsing
+        await self.rate_limiter.add_request(
+            lambda: self._send_safely(admin_id, lambda: self.bot.send_message(chat_id=admin_id, text=text)))
+
+    async def _send_safely(self, tg_user_id: int | str, send: Callable[[], Awaitable]):
+        """Runs a send call, handling Telegram rate limits and users who blocked the bot."""
+        for attempt in range(1, MAX_RATE_LIMIT_RETRIES + 1):
+            try:
+                await send()
+                return
+            except TelegramRetryAfter as e:
+                # sleeping here also holds the limiter worker, which is what we want: Telegram asked us to slow down
+                logger.warning(
+                    f"Telegram rate limit hit for {tg_user_id}, retrying in {e.retry_after}s ({attempt}/{MAX_RATE_LIMIT_RETRIES})")
+                await asyncio.sleep(e.retry_after)
+            except TelegramForbiddenError:
+                deactivated = await deactivate_user_filters(int(tg_user_id))
+                logger.warning(
+                    f"User {tg_user_id} blocked the bot, deactivated {deactivated} filter(s)")
+                return
+        logger.error(
+            f"Giving up on message to {tg_user_id} after {MAX_RATE_LIMIT_RETRIES} rate limit retries")
 
     async def _send_text_message(self, message: str, tg_user_id: int):
         """Sends a message to the user."""
@@ -149,7 +183,8 @@ class TelegramBot:
 
     async def send_flat_with_limiter(self, flat: FlatModel, prev_prices: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Puts a flat update message into the rate limiter queue."""
-        await self.rate_limiter.add_request(lambda: self._send_flat_message(flat, prev_prices, tg_user_id, is_favourite))
+        await self.rate_limiter.add_request(
+            lambda: self._send_safely(tg_user_id, lambda: self._send_flat_message(flat, prev_prices, tg_user_id, is_favourite)))
 
     async def _send_flat_message(self, flat: FlatModel, prices_info: List[Price], tg_user_id: int, is_favourite: bool = False):
         """Sends a flat's update message to the user."""
@@ -282,7 +317,7 @@ class TelegramBot:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for sub, res in zip(subscribers, results):
             if isinstance(res, Exception):
-                logger.error(f"Notification failed for {sub}: {res}")
+                logger.error(f"Notification failed for {sub}", exc_info=res)
 
     async def start_polling(self):
         """Start an asyncio task to poll the bot."""
@@ -290,10 +325,11 @@ class TelegramBot:
         await self._start_polling()
 
     async def _start_polling(self):
-        """Starts polling the bot asynchronously."""
-        try:
-            await self.dp.start_polling(self.bot)
-        except Exception as e:
-            logger.error(f"Error in bot polling: {e}")
-            await asyncio.sleep(1)
-            await self.start_polling()
+        """Starts polling the bot asynchronously, restarting it if it crashes."""
+        while True:
+            try:
+                await self.dp.start_polling(self.bot)
+                return
+            except Exception:
+                logger.exception("Error in bot polling, restarting in 5s")
+                await asyncio.sleep(5)

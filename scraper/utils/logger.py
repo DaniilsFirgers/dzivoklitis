@@ -11,6 +11,10 @@ class CustomJsonFormatter(json_log_formatter.JSONFormatter):
         extra["message"] = message
         extra["level"] = record.levelname
         extra["time"] = self.formatTime(record, self.datefmt)
+        # the base class adds this, but we override json_record so it must be kept here;
+        # tracebacks only for error-level logs (error/exception), warnings keep just the message
+        if record.exc_info and record.levelno >= logging.ERROR:
+            extra["exc_info"] = self.formatException(record.exc_info)
         return extra
 
 
