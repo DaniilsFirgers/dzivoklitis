@@ -2,7 +2,7 @@
 import asyncio
 from typing import List
 import aiohttp
-from fake_useragent import UserAgent
+from scraper.utils.user_agent import user_agent
 
 from scraper.parsers.flat.varianti import Varianti_Flat
 from scraper.schemas.shared import DealType
@@ -22,7 +22,7 @@ class VariantiParser(BaseParser):
         self.original_city_code = config.city_code
         self.city_name = self.cities[self.original_city_code]
         self.telegram_bot = telegram_bot
-        self.user_agent = UserAgent()
+        self.user_agent = user_agent
         self.img_downloader = ImageDownloader()
         self.items_per_page = 150
         self.semaphore = asyncio.Semaphore(4)

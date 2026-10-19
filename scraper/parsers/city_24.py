@@ -1,7 +1,7 @@
 import asyncio
 import cloudscraper
 from typing import List
-from fake_useragent import UserAgent
+from scraper.utils.user_agent import user_agent
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import City24ParserConfig, Source
@@ -23,7 +23,7 @@ class City24Parser(BaseParser):
         self.original_city_code = config.city_code
         self.city_name = self.cities[self.original_city_code]
         self.telegram_bot = telegram_bot
-        self.user_agent = UserAgent()
+        self.user_agent = user_agent
         self.items_per_page = 25
         self.max_consecutive_errors = 5
         # shared by page and image requests; LockedScraper keeps it to one request at a time

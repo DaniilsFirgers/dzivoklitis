@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from zoneinfo import ZoneInfo
-from fake_useragent import UserAgent
+from scraper.utils.user_agent import user_agent
 from geopy.geocoders import Photon
 
 from shared_models import Price
@@ -71,8 +71,7 @@ async def async_geocode(geolocator: Photon, full_address: str):
 
 
 async def get_coordinates(city: str, street: str) -> Optional[Coordinates]:
-    ua = UserAgent()
-    geolocator = Photon(user_agent=ua.random)
+    geolocator = Photon(user_agent=user_agent.random)
 
     # Prepare the query
     full_address = f"{street}, {city}, Latvija"
