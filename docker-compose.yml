@@ -1,6 +1,23 @@
+# Shared settings. Memory limits default to values for a ~2GB VM and can be
+# overridden in .env (e.g. POOLER_MEM_LIMIT=1g). memswap_limit equal to
+# mem_limit means no swap: a container over its limit is OOM-killed and
+# restarted instead of dragging the whole VM into swap.
+#
+# Backend, nginx and ngrok are in the "api" profile: `docker compose up -d`
+# starts only the scraper and postgres, `docker compose --profile api up -d` starts everything.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   dzivoklitis-pooler:
     container_name: dzivoklitis-pooler
+    restart: unless-stopped
+    mem_limit: ${POOLER_MEM_LIMIT:-768m}
+    memswap_limit: ${POOLER_MEM_LIMIT:-768m}
+    logging: *default-logging
     build: 
       context: .
       dockerfile: Dockerfile.scraper
@@ -11,6 +28,8 @@ services:
       - .env
     environment:
       PYTHONUNBUFFERED: 1
+      # fewer glibc malloc arenas -> less RSS fragmentation from threads/pyvips
+      MALLOC_ARENA_MAX: 2
     volumes:
       - ./configs/config.toml:/app/config.toml 
       - ./configs/settings.json:/app/settings.json
@@ -31,6 +50,10 @@ services:
   postgres:
     image: postgis/postgis:13-3.3 
     container_name: postgres
+    restart: unless-stopped
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    memswap_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -49,6 +72,11 @@ services:
   dzivoklitis-nginx:
     image: nginx:latest
     container_name: dzivoklitis-nginx
+    profiles: ["api"]  # not used in prod; start with --profile api
+    restart: unless-stopped
+    mem_limit: ${NGINX_MEM_LIMIT:-64m}
+    memswap_limit: ${NGINX_MEM_LIMIT:-64m}
+    logging: *default-logging
     volumes:
       - ./configs/nginx.conf:/etc/nginx/conf.d/default.conf
     ports:
@@ -58,24 +86,18 @@ services:
     networks:
       - dzivoklitis
 
-  # dzivoklitis-web:
-  #   container_name: dzivoklitis-web
-  #   build:
-  #     context: .
-  #     dockerfile: Dockerfile.web.dev
-  #   volumes:
-  #     - ./web-app:/web-app
-  #     - /web-app/node_modules 
-  #   networks:
-  #     - dzivoklitis
-  
   dzivoklitis-backend:
     build:
       context: .
       dockerfile: Dockerfile.backend.dev
     container_name: dzivoklitis-backend
+    profiles: ["api"]  # not used in prod; start with --profile api
+    restart: unless-stopped
+    mem_limit: ${BACKEND_MEM_LIMIT:-256m}
+    memswap_limit: ${BACKEND_MEM_LIMIT:-256m}
+    logging: *default-logging
     volumes:
-      - ./backend:/backend
+      - ./apps/backend:/app/backend
     env_file:
       - .env
     environment:
@@ -89,6 +111,11 @@ services:
   dzivoklitis-ngrok-proxy:
     image: ngrok/ngrok:latest
     container_name: dzivoklitis-ngrok-proxy
+    profiles: ["api"]  # not used in prod; start with --profile api
+    restart: unless-stopped
+    mem_limit: ${NGROK_MEM_LIMIT:-64m}
+    memswap_limit: ${NGROK_MEM_LIMIT:-64m}
+    logging: *default-logging
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}  # Make sure to replace this with your ngrok auth token
     command:
