@@ -30,7 +30,8 @@ class FlatModel(BaseModel):
     coordinates: Coordinates = Field(
         default_factory=lambda: Coordinates(0.0, 0.0))
     image_data: Optional[bytes] = b""
-    created_at: datetime = datetime.now().astimezone(ZoneInfo("UTC"))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(ZoneInfo("UTC")))
 
     @field_validator("floor", "floors_total", mode="before")
     def check_positive_int(cls, v, info: ValidationInfo):
