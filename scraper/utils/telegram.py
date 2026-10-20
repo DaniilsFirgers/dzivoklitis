@@ -320,15 +320,13 @@ class TelegramBot:
                 logger.error(f"Notification failed for {sub}", exc_info=res)
 
     async def start_polling(self):
-        """Start an asyncio task to poll the bot."""
-        await self.set_bot_commands()
-        await self._start_polling()
-
-    async def _start_polling(self):
-        """Starts polling the bot asynchronously, restarting it if it crashes."""
+        """Polls Telegram for updates, restarting it if it crashes."""
         while True:
             try:
-                await self.dp.start_polling(self.bot)
+                # inside the loop so a failure at startup (e.g. no network) is retried too
+                await self.set_bot_commands()
+                # main.py handles SIGTERM/SIGINT; by default aiogram would replace those handlers
+                await self.dp.start_polling(self.bot, handle_signals=False)
                 return
             except Exception:
                 logger.exception("Error in bot polling, restarting in 5s")

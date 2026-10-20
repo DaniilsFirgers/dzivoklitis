@@ -25,12 +25,18 @@ class VariantiParser(BaseParser):
         self.user_agent = user_agent
         self.img_downloader = ImageDownloader()
         self.items_per_page = 150
-        self.semaphore = asyncio.Semaphore(4)
+        # districts scraped at once; must match limit_per_host, otherwise requests
+        # queue for a free connection and time out before they are even sent
+        self.concurrency = 2
+        self.semaphore = asyncio.Semaphore(self.concurrency)
+        # no total timeout: it would also count time spent waiting for a connection
+        self.request_timeout = aiohttp.ClientTimeout(
+            sock_connect=10, sock_read=30)
 
     async def scrape(self) -> None:
         """Scrape flats from varianti.lv asynchronously"""
         connector = aiohttp.TCPConnector(
-            limit_per_host=1, keepalive_timeout=30)
+            limit_per_host=self.concurrency, keepalive_timeout=30)
         async with aiohttp.ClientSession(connector=connector) as session:
             tasks = [asyncio.ensure_future(self.scrape_district(session, platform_district_name, internal_district_name))
                      for platform_district_name, internal_district_name in self.districts.items()]
@@ -45,6 +51,8 @@ class VariantiParser(BaseParser):
                 "filters": {
                     "address_country": 1,
                     "deal_type": self.platform_deal_type,
+                    # without it the API also returns houses, land and commercial property
+                    "category_type": "flat",
                     "address_district": int(platform_district_name),
                     "is_promoted": False,
                     "features": []
@@ -64,7 +72,7 @@ class VariantiParser(BaseParser):
             }
 
             try:
-                async with session.post(url, json=params, headers=headers, timeout=10) as response:
+                async with session.post(url, json=params, headers=headers, timeout=self.request_timeout) as response:
                     if response.status != 200:
                         self.stats.page_errors += 1
                         logger.error(
