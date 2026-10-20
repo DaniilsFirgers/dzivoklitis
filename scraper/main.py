@@ -26,6 +26,7 @@ class FlatsParser(metaclass=SingletonMeta):
         self.telegram_bot = TelegramBot(self.tg_rate_limiter)
         self.scheduler = AsyncIOScheduler()
         self.shutdown_event = asyncio.Event()
+        self._polling_task: asyncio.Task | None = None
 
     def load_config(self):
         config_path = Path("/app/config.toml")
@@ -46,8 +47,10 @@ class FlatsParser(metaclass=SingletonMeta):
 
     async def run(self):
         self.tg_rate_limiter.start()
-        # NOTE: comment out to heck if without long polling it will work better
-        # asyncio.create_task(self.telegram_bot.start_polling())
+        # long polling receives button clicks and commands from users;
+        # keep a reference so the task isn't garbage collected
+        self._polling_task = asyncio.create_task(
+            self.telegram_bot.start_polling())
         await postgres_instance.init_db()
 
         self.scheduler.configure(timezone=pytz.timezone("Europe/Riga"))
@@ -127,6 +130,8 @@ class FlatsParser(metaclass=SingletonMeta):
 
     async def cleanup(self):
         self.scheduler.shutdown(wait=False)
+        if self._polling_task is not None:
+            self._polling_task.cancel()
         self.tg_rate_limiter.stop()
         logger.info("FlatsParser shutdown complete.")
 
