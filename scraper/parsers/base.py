@@ -1,3 +1,5 @@
+import ctypes
+import gc
 import json
 import time
 from dataclasses import dataclass
@@ -19,6 +21,31 @@ INVALID_LISTING_ERRORS = (ValueError, KeyError, TypeError,
 # Alert the admin when at least this share of listings in a run failed
 FAILURE_RATE_ALERT_THRESHOLD = 0.3
 MIN_LISTINGS_FOR_RATE_ALERT = 10
+
+
+def rss_mb() -> float:
+    """Resident memory of this process in MB (0 if /proc is unavailable)."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+
+
+def release_memory() -> None:
+    """Collect garbage and hand freed heap pages back to the OS.
+
+    glibc keeps freed memory from many small allocations (image buffers, parsed
+    pages) in its arenas, so RSS creeps up over weeks even without a real leak.
+    """
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 @dataclass
@@ -77,8 +104,11 @@ class BaseParser:
             error = e
             logger.exception(f"{self.label} scrape failed")
 
+        before = rss_mb()
+        release_memory()
         logger.info(
-            f"{self.label} run finished in {time.monotonic() - started:.0f}s: {self.stats}")
+            f"{self.label} run finished in {time.monotonic() - started:.0f}s: {self.stats} "
+            f"rss={before:.0f}MB->{rss_mb():.0f}MB")
 
         problem = self._find_problem(error)
         if problem and self._last_run_healthy:

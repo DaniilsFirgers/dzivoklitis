@@ -1,12 +1,25 @@
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, Optional, Union
 
 from scraper.parsers.base import UNKNOWN
 from scraper.parsers.flat.base import FlatModel
 from scraper.schemas.varianti import Flat as FlatSchema
 from scraper.utils.config import Source
 from scraper.schemas.shared import Coordinates, DealType
-from scraper.utils.meta import convert_timestamp_to_utc, safe_decimal, safe_int
+from scraper.utils.meta import convert_dt_to_utc, convert_timestamp_to_utc, safe_decimal, safe_int
+
+
+def parse_date(value: Union[str, int, float, None]) -> Optional[datetime]:
+    """Varianti sends dates as ISO strings (older API versions sent unix timestamps)."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        try:
+            return convert_dt_to_utc(value)
+        except ValueError:
+            # a numeric timestamp sent as a string
+            value = float(value)
+    return convert_timestamp_to_utc(value)
 
 
 class Varianti_Flat(FlatModel):
@@ -53,13 +66,13 @@ class Varianti_Flat(FlatModel):
 
     @staticmethod
     def get_created_at(flat: FlatSchema) -> datetime:
-        date_create = flat["object"].get("date_create", None)
-        date_update = flat["object"].get("date_update", None)
-        if not date_update:
-            return convert_timestamp_to_utc(date_create)
-        if date_update > date_create:
-            return convert_timestamp_to_utc(date_update)
-        return convert_timestamp_to_utc(date_create)
+        date_create = parse_date(flat["object"].get("date_create"))
+        date_update = parse_date(flat["object"].get("date_update"))
+        if date_create is None:
+            raise ValueError("Listing has no date_create")
+        if date_update is not None and date_update > date_create:
+            return date_update
+        return date_create
 
     @staticmethod
     def get_street(flat: FlatSchema) -> str:

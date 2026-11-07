@@ -26,9 +26,8 @@ class City24Parser(BaseParser):
         self.user_agent = user_agent
         self.items_per_page = 25
         self.max_consecutive_errors = 5
-        # shared by page and image requests; LockedScraper keeps it to one request at a time
-        self.scraper = LockedScraper(
-            cloudscraper.create_scraper(disableCloudflareV1=True))
+        # created per run (see scrape) so cookies and connections don't live for weeks
+        self.scraper: LockedScraper | None = None
         self.img_downloader = ImageDownloader()
 
     def build_headers(self):
@@ -45,8 +44,15 @@ class City24Parser(BaseParser):
         return headers
 
     async def scrape(self) -> None:
-        """Synchronous scrape of flats from City24.lv"""
-        await self.scrape_city()
+        """Scrape flats from City24.lv"""
+        session = cloudscraper.create_scraper(disableCloudflareV1=True)
+        # shared by page and image requests; LockedScraper keeps it to one request at a time
+        self.scraper = LockedScraper(session)
+        try:
+            await self.scrape_city()
+        finally:
+            self.scraper = None
+            session.close()
 
     async def scrape_city(self) -> None:
         page = 1
