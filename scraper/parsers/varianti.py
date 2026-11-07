@@ -4,7 +4,7 @@ from typing import List
 import aiohttp
 from scraper.utils.user_agent import user_agent
 
-from scraper.parsers.flat.varianti import Varianti_Flat
+from scraper.parsers.flat.varianti import Varianti_Flat, parse_date
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
 from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
@@ -168,4 +168,12 @@ class VariantiParser(BaseParser):
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)
 
     def sort_flats_by_date_update(self, flats: List[Flat]) -> List[Flat]:
-        return sorted(flats, key=lambda x: x["object"].get("date_update", 0), reverse=True)
+        def updated_at(flat: Flat) -> float:
+            obj = flat.get("object") or {}
+            try:
+                date = parse_date(obj.get("date_update") or obj.get("date_create"))
+            except (ValueError, TypeError):
+                date = None
+            return date.timestamp() if date else 0.0
+
+        return sorted(flats, key=updated_at, reverse=True)

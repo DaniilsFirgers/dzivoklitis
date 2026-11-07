@@ -1,13 +1,9 @@
-import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from zoneinfo import ZoneInfo
-from scraper.utils.user_agent import user_agent
-from geopy.geocoders import Photon
 
 from shared_models import Price
-from scraper.schemas.shared import Coordinates
 from scraper.utils.logger import logger
 from shared_models.flat import Flat
 
@@ -63,33 +59,6 @@ def get_start_of_day() -> int:
         hour=0, minute=0, second=0, microsecond=0)
     start_of_day = datetime(now.year, now.month, now.day)
     return int(start_of_day.timestamp())
-
-
-async def async_geocode(geolocator: Photon, full_address: str):
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, geolocator.geocode, full_address)
-
-
-async def get_coordinates(city: str, street: str) -> Optional[Coordinates]:
-    geolocator = Photon(user_agent=user_agent.random)
-
-    # Prepare the query
-    full_address = f"{street}, {city}, Latvija"
-    try:
-        # Call async_geocode which uses the ThreadPoolExecutor
-        location = await async_geocode(geolocator, full_address)
-
-        if location is None:
-            logger.warning(
-                f"Could not find coordinates for {street} in {city}")
-            return None
-        logger.info(
-            f"Found coordinates for {street} in {city}: {location.latitude}, {location.longitude}")
-        return Coordinates(location.latitude, location.longitude)
-
-    except Exception:
-        logger.exception("Error during geocoding")
-        return None
 
 
 def find_flat_price(curr_price: int, prev_flat: Flat | None) -> Optional[Price]:
