@@ -20,7 +20,10 @@ CREATE TABLE IF NOT EXISTS flats(
     series TEXT NOT NULL, -- series of the building
     location GEOMETRY(POINT, 4326), -- GEOMETRY is a type for geospatial data to store coordinates
     image_data BYTEA DEFAULT ''::bytea, -- BYTEA is a type for binary data
-    created_at TIMESTAMPTZ DEFAULT NOW() -- also can use CURRENT_TIMESTAMP for default value
+    created_at TIMESTAMPTZ DEFAULT NOW(), -- also can use CURRENT_TIMESTAMP for default value
+    last_seen_at TIMESTAMPTZ, -- last time a scraper found the ad on the portal; NULL if not since we started tracking it
+    missed_checks SMALLINT NOT NULL DEFAULT 0, -- complete nightly checks in a row that did not find the ad
+    removed_at TIMESTAMPTZ -- when we concluded the ad is gone; NULL while it is active
 );
 
 -- create a table to store price updates
@@ -79,6 +82,30 @@ CREATE TABLE IF NOT EXISTS price_trends (
     FOREIGN KEY (flat_id) REFERENCES flats(flat_id) ON DELETE CASCADE
 );
 
+-- registered sales of whole flats, from the State Land Service (VZD) open data
+CREATE TABLE IF NOT EXISTS flat_sales (
+    deal_id INT PRIMARY KEY,
+    sold_at DATE NOT NULL,
+    price INT NOT NULL,
+    area DECIMAL(7, 2) NOT NULL,
+    rooms SMALLINT NOT NULL,
+    floor SMALLINT,
+    floors_total SMALLINT,
+    build_year SMALLINT,
+    address VARCHAR(200) NOT NULL, -- without the flat number
+    street_key VARCHAR(150) NOT NULL, -- normalized, to match addresses in ads
+    house_key VARCHAR(30) NOT NULL,
+    location GEOGRAPHY(POINT, 4326) NOT NULL
+);
+
+-- which version of the open data flat_sales was last filled from
+CREATE TABLE IF NOT EXISTS flat_sales_imports (
+    id SERIAL PRIMARY KEY,
+    source_version TEXT NOT NULL,
+    row_count INT NOT NULL,
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 
 -- create indexes
 CREATE INDEX idx_price_flat_id ON prices(flat_id);
@@ -90,6 +117,8 @@ CREATE INDEX idx_user_tg_user_id ON users(tg_user_id);
 create INDEX idx_flat_location ON flats USING GIST (location);
 CREATE INDEX idx_city_district ON filters (city, deal_type, district);
 CREATE INDEX idx_trends_type_end_time_start_time ON price_trends(type, start_time, end_time);
+CREATE INDEX idx_flat_sales_address ON flat_sales(street_key, house_key);
+CREATE INDEX idx_flat_sales_rooms_sold_at ON flat_sales(rooms, sold_at);
 
 -- create constraints
 ALTER TABLE prices ADD CONSTRAINT price_check CHECK (price > 0);
