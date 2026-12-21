@@ -1,10 +1,11 @@
 import asyncio
+import re
 import aiohttp
 from bs4 import BeautifulSoup, ResultSet, Tag
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import Source, SsParserConfig
-from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
+from scraper.database.crud import get_subscribers, mark_flat_seen, upsert_flat
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import MessageType, TelegramBot
 from scraper.parsers.flat.ss import SS_Flat
@@ -15,6 +16,7 @@ from scraper.utils.logger import logger
 FLAT_DESCRIPTION_SELECTOR = "a.am"
 FLAT_STREET_SELECTOR = "td.msga2-o.pp6"
 IMAGE_SELECTOR = "img.isfoto.foto_list"
+ADS_PER_PAGE = 30
 SS_FLAT_PARAMS_SIZE = 7  # Number of street info tags per flat
 
 
@@ -143,7 +145,7 @@ class SludinajumuServissParser(BaseParser):
             return
 
         # Skip already known flat/price pairs before doing any image work
-        if await flat_exists(flat.id, flat.price):
+        if await mark_flat_seen(flat.id, flat.url, flat.price):
             self.stats.known += 1
             return
 
@@ -180,6 +182,28 @@ class SludinajumuServissParser(BaseParser):
                 if isinstance(result, Exception):
                     logger.error(
                         f"Error scraping district in {self.source.name}", exc_info=result)
+
+    async def list_active_ads(self) -> tuple[set[str], int]:
+        urls: set[str] = set()
+        expected = 0
+
+        async with aiohttp.ClientSession() as session:
+            for district in self.districts:
+                base = f"https://www.ss.lv/real-estate/flats/{self.original_city_name}/{district}/{self.platform_deal_type}/"
+                page, last_page = 1, 1
+                while page <= last_page:
+                    url = base if page == 1 else f"{base}page{page}.html"
+                    html = await self._check_request(lambda: self.fetch_page(session, url))
+                    if page == 1:
+                        # only nearby pages are linked, but "previous" on page 1 links to the last one
+                        last_page = max(
+                            [int(n) for n in re.findall(r"/page(\d+)\.html", html)], default=1)
+                        expected += (last_page - 1) * ADS_PER_PAGE
+                    for link in BeautifulSoup(html, "lxml").select(FLAT_DESCRIPTION_SELECTOR):
+                        urls.add(f"https://www.ss.lv{link.get('href')}")
+                    page += 1
+
+        return urls, expected
 
     def get_image_url(self, image_urls: ResultSet[Tag], i: int) -> str | None:
         if not image_urls or i >= len(image_urls):

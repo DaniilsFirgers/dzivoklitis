@@ -3,9 +3,11 @@ import gc
 import json
 import time
 from dataclasses import dataclass
-from typing import Dict, Optional
+from datetime import datetime, timezone
+from typing import Awaitable, Callable, Dict, Optional, TypeVar
 import asyncio
 
+from scraper.database.crud import record_active_ads
 from scraper.schemas.shared import DealType
 from scraper.utils.config import PlatformMapping, Settings, Source
 from scraper.utils.logger import logger
@@ -21,6 +23,14 @@ INVALID_LISTING_ERRORS = (ValueError, KeyError, TypeError,
 # Alert the admin when at least this share of listings in a run failed
 FAILURE_RATE_ALERT_THRESHOLD = 0.3
 MIN_LISTINGS_FOR_RATE_ALERT = 10
+
+# Pause between requests of the nightly check, to stay light on the portals
+CHECK_REQUEST_DELAY = 1.0
+CHECK_REQUEST_ATTEMPTS = 3
+# Ads move between pages while we read them, so allow a small shortfall
+MIN_CHECK_COVERAGE = 0.9
+
+T = TypeVar("T")
 
 
 def rss_mb() -> float:
@@ -131,6 +141,49 @@ class BaseParser:
             return f"{broken}/{s.seen} listings could not be processed"
 
         return None
+
+    async def check_active_ads(self) -> None:
+        """Compare stored flats with everything the portal lists now, to find removed ads.
+
+        An incomplete list would make active ads look removed, so it is discarded.
+        """
+        started_at = datetime.now(timezone.utc)
+        try:
+            active_urls, expected = await self.list_active_ads()
+            if not active_urls or len(active_urls) < expected * MIN_CHECK_COVERAGE:
+                raise ValueError(
+                    f"incomplete list: {len(active_urls)} ads, expected about {expected}")
+            found, returned, removed = await record_active_ads(
+                self.source.value, self.deal_type.value, active_urls, started_at)
+        except Exception as e:
+            logger.exception(f"{self.label} active ads check failed")
+            await self._alert_admin(
+                f"⚠️ {self.label} nightly check failed, nothing was marked as removed: {e!r}"[:1000])
+            return
+        finally:
+            release_memory()
+
+        logger.info(
+            f"{self.label} active ads check: listed={len(active_urls)} found={found} returned={returned} removed={removed}")
+
+    async def list_active_ads(self) -> tuple[set[str], int]:
+        """Return urls of all ads the portal lists now, and roughly how many there should be."""
+        raise NotImplementedError
+
+    async def _check_request(self, request: Callable[[], Awaitable[Optional[T]]]) -> T:
+        """Run one nightly check request with a pause and retries. None counts as a failure."""
+        for attempt in range(1, CHECK_REQUEST_ATTEMPTS + 1):
+            await asyncio.sleep(CHECK_REQUEST_DELAY * attempt)
+            try:
+                result = await request()
+                if result is not None:
+                    return result
+                error = "no response"
+            except Exception as e:
+                error = repr(e)
+            logger.warning(
+                f"{self.label} active ads check: attempt {attempt}/{CHECK_REQUEST_ATTEMPTS} failed: {error}")
+        raise ConnectionError(f"request failed {CHECK_REQUEST_ATTEMPTS} times, last error: {error}")
 
     async def _alert_admin(self, text: str) -> None:
         # subclasses set self.telegram_bot; not imported here to avoid a circular import

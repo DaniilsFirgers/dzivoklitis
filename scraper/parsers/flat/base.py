@@ -32,6 +32,8 @@ class FlatModel(BaseModel):
     image_data: Optional[bytes] = b""
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(ZoneInfo("UTC")))
+    last_seen_at: Optional[datetime] = None
+    removed_at: Optional[datetime] = None
 
     @field_validator("floor", "floors_total", mode="before")
     def check_positive_int(cls, v, info: ValidationInfo):
@@ -78,6 +80,10 @@ class FlatModel(BaseModel):
             raise ValueError("Floor cannot be greater than total floors")
         return self
 
+    def street_for_id(self) -> str:
+        """Street as used in the id. Override to change how it is stored without changing ids."""
+        return self.street
+
     @model_validator(mode="after")
     def generate_id(self):
         if len(self.id) > 0:
@@ -86,7 +92,7 @@ class FlatModel(BaseModel):
             f"{self.source.value}-"
             f"{self.deal_type}-"
             f"{self.district}-"
-            f"{self.street}-"
+            f"{self.street_for_id()}-"
             f"{self.series}-"
             f"{self.rooms}-"
             f"{self.area}-"
@@ -113,6 +119,7 @@ class FlatModel(BaseModel):
             source=self.source.value,
             deal_type=self.deal_type,
             created_at=self.created_at,
+            last_seen_at=datetime.now(ZoneInfo("UTC")),
             url=self.url,
             city=self.city,
             district=self.district,
@@ -160,6 +167,8 @@ class FlatModel(BaseModel):
             longitude=0,  # TODO: please adjust and use shapely if accordinates are available
             image_data=flat.image_data,
             created_at=flat.created_at,
+            last_seen_at=flat.last_seen_at,
+            removed_at=flat.removed_at,
         )
 
     def set_img_data(self, img_data: Optional[bytes]) -> None:

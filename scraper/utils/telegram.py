@@ -13,8 +13,10 @@ from aiogram.types import BotCommand
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
-from scraper.database.crud import add_favorite, deactivate_user_filters, find_flat_by_url, get_users, remove_favorite, get_favourites
+from scraper.database.crud import add_favorite, deactivate_user_filters, find_flat_by_id, find_flat_by_url, get_users, remove_favorite, get_favourites
 from scraper.parsers.flat.base import FlatModel
+from scraper.sales.comparables import find_comparables, format_comparables
+from scraper.schemas.shared import DealType
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
 from shared_models.price import Price
@@ -45,6 +47,8 @@ class TelegramBot:
             self.handle_add_to_favorites, F.data.startswith("add_to_favorites:"))
         self.dp.callback_query.register(
             self.handle_remove_from_favorites,  F.data.startswith("remove_from_favorites:"))
+        self.dp.callback_query.register(
+            self.handle_sales, F.data.startswith("sales:"))
         self.dp.message.register(
             self.send_favorites, Command("favorites"))
         self.dp.message.register(self.handle_start, Command("start"))
@@ -129,6 +133,26 @@ class TelegramBot:
             logger.exception("Error removing a flat from favorites")
             await self.bot.answer_callback_query(call.id, "Kļūda, dzēšot dzīvokļa sludinājumu no favorītiem 😢")
 
+    async def handle_sales(self, call: types.CallbackQuery):
+        """Sends registered sales comparable to the flat the button belongs to."""
+        try:
+            flat = await find_flat_by_id(call.data.split(":", 1)[1])
+            if flat is None:
+                await call.answer("Dzīvoklis netika atrasts datubāzē 😢")
+                return
+            latest = max(flat.prices, key=lambda p: p.updated_at, default=None)
+            text = format_comparables(
+                flat, latest.price if latest else None, await find_comparables(flat))
+            await call.answer()
+        except Exception:
+            logger.exception("Error finding comparable sales")
+            await call.answer("Kļūda, meklējot pārdošanas darījumus 😢")
+            return
+        user_id = call.from_user.id
+        await self.rate_limiter.add_request(
+            lambda: self._send_safely(user_id, lambda: self.bot.send_message(
+                chat_id=user_id, text=text, parse_mode="HTML")))
+
     async def send_text_msg_with_limiter(self, message: str, tg_user_id: int):
         """Sends a message to the user."""
         await self.rate_limiter.add_request(
@@ -199,6 +223,9 @@ class TelegramBot:
                 text="❤️ Pievienot favorītiem", callback_data=f"add_to_favorites:{flat.id}")
              ]
         ]
+        if flat.deal_type == DealType.SELL.value:
+            inline_keyboard.append([types.InlineKeyboardButton(
+                text="📊 Pārdotie līdzīgi dzīvokļi", callback_data=f"sales:{flat.id}")])
 
         markup = types.InlineKeyboardMarkup(inline_keyboard=inline_keyboard)
 
@@ -269,9 +296,19 @@ class TelegramBot:
         )
 
         if show_trading_period or len(prices_info) > 1:
-            delta = datetime.now(timezone.utc) - first_record.updated_at
+            if flat.removed_at:
+                until = flat.last_seen_at or prices_info[-1].updated_at
+            else:
+                until = datetime.now(timezone.utc)
+            delta = until - first_record.updated_at
             active_for_days = ceil(delta.total_seconds() / 86400)
             text += f"<b>Dzīvoklis tirgojas</b>: {active_for_days} dienas\n"
+
+        if show_trading_period:
+            if flat.removed_at:
+                text += "❌ <b>Sludinājums vairs nav pieejams</b>\n"
+            if flat.last_seen_at:
+                text += f"<b>Pēdējoreiz redzēts</b>: {flat.last_seen_at.strftime('%d.%m.%Y')}\n"
 
         if len(prices_info) > 1:
             total_price_change = (

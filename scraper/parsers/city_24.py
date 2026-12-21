@@ -5,7 +5,7 @@ from scraper.utils.user_agent import user_agent
 
 from scraper.schemas.shared import DealType
 from scraper.utils.config import City24ParserConfig, Source
-from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
+from scraper.database.crud import get_subscribers, mark_flat_seen, upsert_flat
 from scraper.parsers.flat.city_24 import City24_Flat
 from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.utils.telegram import MessageType, TelegramBot
@@ -113,6 +113,39 @@ class City24Parser(BaseParser):
             page += 1
             await asyncio.sleep(1)
 
+    async def list_active_ads(self) -> tuple[set[str], int]:
+        urls: set[str] = set()
+        items_per_page = 100
+        page = 1
+        session = cloudscraper.create_scraper(disableCloudflareV1=True)
+        scraper = LockedScraper(session)
+
+        async def fetch() -> List[Flat]:
+            params = {
+                "address[city]": self.original_city_code,
+                "tsType": self.platform_deal_type,
+                "unitType": "Apartment",
+                "itemsPerPage": items_per_page,
+                "page": page,
+            }
+            response = await scraper.get(
+                f"https://api.city24.lv/lv_LV/search/realties?{urlencode(params)}", headers=self.build_headers(), timeout=30)
+            response.raise_for_status()
+            return response.json()
+
+        try:
+            while True:
+                flats = await self._check_request(fetch)
+                for flat in flats:
+                    urls.add(City24_Flat.format_url(
+                        flat["friendly_id"], self.deal_type))
+                # the API doesn't return a total, the last page is the one that isn't full
+                if len(flats) < items_per_page:
+                    return urls, (page - 1) * items_per_page
+                page += 1
+        finally:
+            session.close()
+
     async def process_flat(self, flat_data: Flat) -> None:
         self.stats.seen += 1
         try:
@@ -125,7 +158,7 @@ class City24Parser(BaseParser):
             return
 
         # Skip already known flat/price pairs before doing any image work
-        if await flat_exists(flat.id, flat.price):
+        if await mark_flat_seen(flat.id, flat.url, flat.price):
             self.stats.known += 1
             return
 

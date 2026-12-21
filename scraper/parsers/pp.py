@@ -4,7 +4,7 @@ import aiohttp
 from scraper.utils.user_agent import user_agent
 
 from scraper.utils.config import PpParserConfig, Source
-from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
+from scraper.database.crud import get_subscribers, mark_flat_seen, upsert_flat
 from scraper.parsers.flat.pp import PP_Flat
 from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.schemas.pp import City24ResFlatsDict, Flat, PriceType
@@ -146,7 +146,7 @@ class PardosanasPortalsParser(BaseParser):
             return
 
         # Skip already known flat/price pairs before doing any image work
-        if await flat_exists(flat.id, flat.price):
+        if await mark_flat_seen(flat.id, flat.url, flat.price):
             self.stats.known += 1
             return
 
@@ -172,6 +172,20 @@ class PardosanasPortalsParser(BaseParser):
             return
 
         await self.telegram_bot.notify_subscribers(updated_flat_model, subscribers, added_flat.prices)
+
+    async def list_active_ads(self) -> tuple[set[str], int]:
+        urls: set[str] = set()
+        page = 1
+
+        async with aiohttp.ClientSession() as session:
+            while True:
+                data = await self._check_request(lambda: self.fetch_page(session, page))
+                flats = data["content"]["data"]
+                if not flats:
+                    return urls, data["content"]["count"]
+                for flat in flats:
+                    urls.add(flat["frontUrl"])
+                page += 1
 
     def get_prices_types(self) -> List[PriceType]:
         """Get the price types for the request."""

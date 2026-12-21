@@ -28,6 +28,13 @@ class Flat(Base):
     image_data = Column(BYTEA, default=b"")  # Binary data for images
     created_at = Column(TIMESTAMP(timezone=True),
                         server_default=func.now())
+    # last time a scraper found the ad on the portal; NULL if not since we started tracking it
+    last_seen_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+    # complete nightly checks in a row that did not find the ad
+    missed_checks = Column(SmallInteger, server_default="0", nullable=False)
+    # when we concluded the ad is gone; NULL while it is active
+    removed_at = Column(TIMESTAMP(timezone=True), nullable=True)
 
     # Relationship with prices table
     prices: Mapped[List["Price"]] = relationship("Price", back_populates="flat",
