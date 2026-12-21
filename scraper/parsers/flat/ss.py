@@ -72,7 +72,12 @@ class SS_Flat(FlatModel):
     def get_street(info: list[str]) -> Optional[str]:
         if len(info) < 1 or not info[0]:
             return None
-        return re.sub(r'\b[A-Za-z]{1,7}\.\s*', '', info[0]).strip()
+        # "M. Nometņu" (Mazā) and "L. ..." are kept: without them it is a different street
+        return re.sub(r'(?!^[ML]\.)\b[A-Za-z]{1,7}\.\s*', '', info[0].strip()).strip()
+
+    def street_for_id(self) -> str:
+        # ids were always built without "M." and "L."
+        return re.sub(r'^[ML]\.\s*', '', self.street)
 
     @staticmethod
     def get_floors(info: list[str]) -> Tuple[Optional[int], Optional[int]]:

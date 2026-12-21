@@ -4,8 +4,10 @@ import asyncio
 import pytz
 from pathlib import Path
 import signal
+from datetime import datetime
 
 from scraper.database.postgres import postgres_instance
+from scraper.sales.importer import import_flat_sales
 from scraper.schemas.shared import DealType
 from scraper.utils.limiter import RateLimiterQueue
 from scraper.parsers.ss import SludinajumuServissParser
@@ -112,6 +114,23 @@ class FlatsParser(metaclass=SingletonMeta):
 
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(
             varianti_rent.run(), loop), "cron", minute=21, name="Varianti_Rent")
+
+        # one portal at a time, away from the hourly runs in the first 25 minutes
+        parsers = [ss_sell, ss_rent, city24_sell, city24_rent,
+                   pp_sell, pp_rent, varianti_sell, varianti_rent]
+
+        async def check_active_ads():
+            for parser in parsers:
+                await parser.check_active_ads()
+
+        self.scheduler.add_job(check_active_ads, "cron", hour=3, minute=30,
+                               misfire_grace_time=3600, name="Check_Active_Ads")
+
+        # New data comes once a month; other days this is a single small request.
+        # The first run is right away, to fill an empty table after a deploy.
+        self.scheduler.add_job(import_flat_sales, "cron", hour=5, minute=30, args=[self.telegram_bot],
+                               misfire_grace_time=3600, next_run_time=datetime.now(self.scheduler.timezone),
+                               name="Import_Flat_Sales")
 
         # Ping users
         self.scheduler.add_job(lambda: asyncio.run_coroutine_threadsafe(

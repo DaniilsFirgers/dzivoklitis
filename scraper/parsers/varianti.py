@@ -7,13 +7,18 @@ from scraper.utils.user_agent import user_agent
 from scraper.parsers.flat.varianti import Varianti_Flat, parse_date
 from scraper.schemas.shared import DealType
 from scraper.utils.config import VariantiParserConfig, Source
-from scraper.database.crud import flat_exists, get_subscribers, upsert_flat
+from scraper.database.crud import get_subscribers, mark_flat_seen, upsert_flat
 from scraper.parsers.base import INVALID_LISTING_ERRORS, UNKNOWN, BaseParser
 from scraper.utils.img import ImageDownloader
 from scraper.utils.telegram import TelegramBot
 from scraper.schemas.varianti import Flat, VariantiRes
 from scraper.utils.logger import logger
 from scraper.utils.meta import get_start_of_day
+
+# The API takes ~0.2s per ad, so keep the nightly check's pages small
+ACTIVE_ADS_PAGE_SIZE = 50
+# Skipped ads look removed, so give up if there are more than a handful
+MAX_BROKEN_ADS = 20
 
 
 class VariantiParser(BaseParser):
@@ -109,6 +114,65 @@ class VariantiParser(BaseParser):
                     f"Error fetching data for {self.original_city_code}")
                 return
 
+    async def fetch_active_ads(self, session: aiohttp.ClientSession, page: int, size: int) -> dict:
+        """Fetch a page of all active ads in the city. Returns an empty dict on HTTP 500."""
+        params = {
+            "filters": {
+                "address_country": 1,
+                "address_city": int(self.original_city_code),
+                "deal_type": self.platform_deal_type,
+                "category_type": "flat",
+                "features": []
+            },
+            "page": page,
+            "size": size,
+            "order": {"asc": "false", "field": "DATE"},
+        }
+        async with session.post("https://api.varianti.lv/rest/list/ad", json=params,
+                                headers={"User-Agent": self.user_agent.random},
+                                timeout=aiohttp.ClientTimeout(total=90)) as response:
+            if response.status == 500:
+                return {}
+            response.raise_for_status()
+            data: VariantiRes = await response.json()
+            if data.get("errorDescriptions"):
+                raise ValueError(data["errorDescriptions"])
+            return data["result"]
+
+    async def list_active_ads(self) -> tuple[set[str], int]:
+        urls: set[str] = set()
+        total: int | None = None
+        broken = 0
+
+        async def collect(page: int, size: int) -> None:
+            nonlocal total, broken
+            result = await self._check_request(lambda: self.fetch_active_ads(session, page, size))
+            if result:
+                total = result["total"]
+                urls.update(Varianti_Flat.format_url(flat)
+                            for flat in result.get("list") or [])
+                return
+
+            # some ads make the API fail for any page they are on: narrow down to skip only those
+            if size == 1:
+                broken += 1
+                if broken > MAX_BROKEN_ADS:
+                    raise ValueError(f"more than {MAX_BROKEN_ADS} ads return HTTP 500")
+                return
+            parts = 5 if size == ACTIVE_ADS_PAGE_SIZE else size
+            for part in range(parts):
+                await collect(page * parts + part, size // parts)
+
+        async with aiohttp.ClientSession() as session:
+            page = 0
+            while total is None or page * ACTIVE_ADS_PAGE_SIZE < total:
+                await collect(page, ACTIVE_ADS_PAGE_SIZE)
+                page += 1
+
+        if broken:
+            logger.warning(f"{self.label} active ads check: skipped {broken} ad(s) the API can't return")
+        return urls, total
+
     async def process_flats(self, flats: List[Flat], session: aiohttp.ClientSession, district_name: str):
         """Process and validate each flat"""
         # As flats are stupidly sorted by created date and not by updated date, we need to filter out old flats
@@ -140,7 +204,7 @@ class VariantiParser(BaseParser):
             return True
 
         # Skip already known flat/price pairs before doing any image work
-        if await flat_exists(flat.id, flat.price):
+        if await mark_flat_seen(flat.id, flat.url, flat.price):
             self.stats.known += 1
             return
 
