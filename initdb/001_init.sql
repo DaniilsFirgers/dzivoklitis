@@ -139,4 +139,3 @@ ALTER TABLE filters ADD CONSTRAINT check_room_range CHECK (lower(room_range) <= 
 ALTER TABLE filters ADD CONSTRAINT check_price_range CHECK (lower(price_range) <= upper(price_range));
 ALTER TABLE filters ADD CONSTRAINT check_area_range CHECK (lower(area_range) <= upper(area_range));
 ALTER TABLE filters ADD CONSTRAINT check_floor_range CHECK (lower(floor_range) <= upper(floor_range));
-ALTER TABLE filters ADD CONSTRAINT uq_city_district UNIQUE (city, deal_type, district);
