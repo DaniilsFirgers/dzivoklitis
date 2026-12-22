@@ -13,9 +13,9 @@ from aiogram.types import BotCommand
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
-from scraper.database.crud import add_favorite, deactivate_user_filters, find_flat_by_id, find_flat_by_url, get_users, remove_favorite, get_favourites
+from scraper.database.crud import add_favorite, deactivate_user_filters, find_favorite, find_flat_by_id, find_flat_by_url, get_users, remove_favorite, get_favourites
 from scraper.parsers.flat.base import FlatModel
-from scraper.sales.comparables import find_comparables, format_comparables
+from scraper.sales.building import find_building_sales, format_building_sales
 from scraper.schemas.shared import DealType
 from scraper.utils.logger import logger
 from scraper.utils.limiter import RateLimiterQueue
@@ -134,18 +134,18 @@ class TelegramBot:
             await self.bot.answer_callback_query(call.id, "Kļūda, dzēšot dzīvokļa sludinājumu no favorītiem 😢")
 
     async def handle_sales(self, call: types.CallbackQuery):
-        """Sends registered sales comparable to the flat the button belongs to."""
+        """Sends registered sales in the building of the flat the button belongs to."""
         try:
             flat = await find_flat_by_id(call.data.split(":", 1)[1])
             if flat is None:
                 await call.answer("Dzīvoklis netika atrasts datubāzē 😢")
                 return
             latest = max(flat.prices, key=lambda p: p.updated_at, default=None)
-            text = format_comparables(
-                flat, latest.price if latest else None, await find_comparables(flat))
+            text = format_building_sales(
+                flat, latest.price if latest else None, await find_building_sales(flat))
             await call.answer()
         except Exception:
-            logger.exception("Error finding comparable sales")
+            logger.exception("Error finding building sales")
             await call.answer("Kļūda, meklējot pārdošanas darījumus 😢")
             return
         user_id = call.from_user.id
@@ -215,17 +215,23 @@ class TelegramBot:
 
         text = self.format_flat_msg(flat, prices_info, is_favourite)
 
+        # looked up here because is_favourite is also True for flats sent by /checkflat
+        if await find_favorite(flat.id, tg_user_id):
+            favourite_button = types.InlineKeyboardButton(
+                text="🗑️ Noņemt no favorītiem", callback_data=f"remove_from_favorites:{flat.id}")
+        else:
+            favourite_button = types.InlineKeyboardButton(
+                text="❤️ Pievienot favorītiem", callback_data=f"add_to_favorites:{flat.id}")
+
         inline_keyboard = [
             [
                 types.InlineKeyboardButton(text="🔍Aplūkot URL", url=flat.url)
             ],
-            [types.InlineKeyboardButton(
-                text="❤️ Pievienot favorītiem", callback_data=f"add_to_favorites:{flat.id}")
-             ]
+            [favourite_button]
         ]
         if flat.deal_type == DealType.SELL.value:
             inline_keyboard.append([types.InlineKeyboardButton(
-                text="📊 Pārdotie līdzīgi dzīvokļi", callback_data=f"sales:{flat.id}")])
+                text="📊 Pārdotie dzīvokļi šajā mājā", callback_data=f"sales:{flat.id}")])
 
         markup = types.InlineKeyboardMarkup(inline_keyboard=inline_keyboard)
 
