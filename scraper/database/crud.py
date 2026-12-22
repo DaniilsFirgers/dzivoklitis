@@ -1,7 +1,6 @@
 from datetime import date, datetime
 from typing import AsyncIterator
 
-from geoalchemy2 import Geography, Geometry
 from sqlalchemy.future import select
 from sqlalchemy.orm import joinedload
 from sqlalchemy import case, cast, delete, func, insert, or_, update
@@ -268,17 +267,6 @@ async def find_street_keys(street: str) -> list[str]:
         return result.scalars().all()
 
 
-async def find_street_buildings(street_key: str) -> dict[str, tuple[tuple[float, float], int | None]]:
-    """Get ((longitude, latitude), build year) of the street's buildings with sales, by house number."""
-    point = cast(FlatSale.location, Geometry)
-    async with postgres_instance.SessionLocal() as db:
-        result = await db.execute(
-            select(FlatSale.house_key, func.ST_X(point), func.ST_Y(point), FlatSale.build_year)
-            .distinct(FlatSale.house_key)
-            .where(FlatSale.street_key == street_key)
-            .order_by(FlatSale.house_key, FlatSale.sold_at.desc()))
-        return {house: ((lon, lat), year) for house, lon, lat, year in result}
-
 
 async def find_sales_in_building(street_key: str, house_key: str, min_price_per_m2: int) -> list[FlatSale]:
     """Get all sales in one building, newest first."""
@@ -289,36 +277,3 @@ async def find_sales_in_building(street_key: str, house_key: str, min_price_per_
                    FlatSale.price >= FlatSale.area * min_price_per_m2)
             .order_by(FlatSale.sold_at.desc(), FlatSale.deal_id.desc()))
         return result.scalars().all()
-
-
-async def get_flat_coordinates(flat_id: str) -> tuple[float, float] | None:
-    """Get (longitude, latitude) of an ad. Ads without coordinates are stored as 0, 0."""
-    async with postgres_instance.SessionLocal() as db:
-        row = (await db.execute(
-            select(func.ST_X(Flat.location), func.ST_Y(Flat.location))
-            .where(Flat.flat_id == flat_id, Flat.location.is_not(None)))).first()
-        return (row[0], row[1]) if row and row[0] and row[1] else None
-
-
-async def find_sales_near(
-    point: tuple[float, float],
-    radius: int,
-    rooms: int,
-    area_range: tuple[float, float],
-    build_period: tuple[int, int] | None,
-    sold_after: date,
-    min_price_per_m2: int,
-) -> list[tuple[FlatSale, float]]:
-    """Get similar flats sold around a (longitude, latitude) point, with distances in metres."""
-    center = cast(func.ST_SetSRID(func.ST_MakePoint(*point), 4326), Geography)
-    query = select(FlatSale, func.ST_Distance(FlatSale.location, center)).where(
-        FlatSale.rooms == rooms,
-        FlatSale.sold_at >= sold_after,
-        FlatSale.area.between(*area_range),
-        FlatSale.price >= FlatSale.area * min_price_per_m2,
-        func.ST_DWithin(FlatSale.location, center, radius))
-    if build_period is not None:
-        query = query.where(FlatSale.build_year.between(*build_period))
-
-    async with postgres_instance.SessionLocal() as db:
-        return [(sale, distance) for sale, distance in await db.execute(query)]

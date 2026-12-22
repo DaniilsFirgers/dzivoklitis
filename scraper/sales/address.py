@@ -13,8 +13,6 @@ DISTINCT_PREFIXES = {"mazā", "lielā", "jaunā", "vecā"}
 HOUSE = re.compile(
     r"^(?P<street>.*?\S)\s+(?P<number>\d+(?:[\s-]?[a-zāčēģīķļņšūž](?![\w.-]))?(?:/\d+[a-zāčēģīķļņšūž]?)*)"
     r"(?:(?:\s*k[-.]?\s*|\s+)(?P<block>\d+[a-z]?))?$")
-# Neighbouring numbers further apart than this can be far away from each other
-MAX_NUMBER_GAP = 10
 ABBREVIATION = re.compile(r"\b[^\W\d]+\.\s*")
 # "M." and "L." can be "Mazā" and "Lielā", which tell two streets apart, or a first name
 INITIAL = re.compile(r"^([ml])\.\s*(?=\S)")
@@ -55,15 +53,3 @@ def pick_street(street: str, candidates: Iterable[str]) -> Optional[str]:
     longer = [c for c in candidates
               if c.endswith(f" {street}") and c.split()[0] not in DISTINCT_PREFIXES]
     return longer[0] if len(longer) == 1 else None
-
-
-def nearest_house(house: str, candidates: Iterable[str]) -> Optional[str]:
-    """Pick the closest house number on the same side of the street, or None if all are too far."""
-    number = _house_number(house)
-    gaps = {c: abs(_house_number(c) - number) for c in candidates}
-    nearby = [c for c, gap in gaps.items() if gap <= MAX_NUMBER_GAP and gap % 2 == 0]
-    return min(nearby, key=lambda c: (gaps[c], c), default=None)
-
-
-def _house_number(house: str) -> int:
-    return int(re.match(r"\d+", house)[0])
