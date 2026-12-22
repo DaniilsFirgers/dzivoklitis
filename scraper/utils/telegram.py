@@ -13,7 +13,8 @@ from aiogram.types import BotCommand
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
 
-from scraper.database.crud import add_favorite, deactivate_user_filters, find_favorite, find_flat_by_id, find_flat_by_url, get_users, remove_favorite, get_favourites
+from scraper.database.crud import add_favorite, deactivate_user_filters, ensure_user, find_favorite, find_flat_by_id, find_flat_by_url, get_users, remove_favorite, get_favourites
+from scraper.filters.handlers import register_filter_handlers
 from scraper.parsers.flat.base import FlatModel
 from scraper.sales.building import find_building_sales, format_building_sales
 from scraper.schemas.shared import DealType
@@ -54,6 +55,7 @@ class TelegramBot:
         self.dp.message.register(self.handle_start, Command("start"))
         self.dp.message.register(self.ping, Command("ping"))
         self.dp.message.register(self.cmd_checkflat, Command("checkflat"))
+        register_filter_handlers(self.dp)
         self.dp.message.register(
             self.receive_link, CheckFlatState.waiting_for_link)
 
@@ -62,6 +64,8 @@ class TelegramBot:
             BotCommand(command="start", description="Uzsākt botu"),
             BotCommand(command="favorites",
                        description="Apskatīt favorītu dzīvokļu sludinājumus"),
+            BotCommand(command="filters",
+                       description="Pārvaldīt meklēšanas filtrus"),
             BotCommand(command="ping", description="Pārbaudīt botu"),
             BotCommand(command="checkflat",
                        description="Pārbaudīt dzīvokļa sludinājuma saiti"),
@@ -96,7 +100,8 @@ class TelegramBot:
 
     async def handle_start(self, message: types.Message):
         """Handles the /start command."""
-        text = "Sveiki! Esmu bots, kas jums palīdzēs saņemt nekustamā īpašuma sludinājumu paziņojumus un sekot līdzi cenu izmaiņām!"
+        text = "Sveiki! Esmu bots, kas jums palīdzēs saņemt nekustamā īpašuma sludinājumu paziņojumus un sekot līdzi cenu izmaiņām!\n\nLai sāktu, pievienojiet filtru: /filters"
+        await ensure_user(message.from_user.id, message.from_user.username)
         await self.send_text_msg_with_limiter(text, message.from_user.id)
 
     async def ping_users(self):
@@ -114,6 +119,7 @@ class TelegramBot:
         """Handles adding a flat to favorites."""
         try:
             id = call.data.split(":")[1]
+            await ensure_user(call.from_user.id, call.from_user.username)
             if await add_favorite(id, call.from_user.id):
                 logger.info(f"Added a flat with id {id} to favorites.")
                 await self.bot.answer_callback_query(call.id, "Dzīvoklis tika pievienots favorītiem ❤️")

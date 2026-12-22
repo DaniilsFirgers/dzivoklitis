@@ -1,10 +1,11 @@
 from datetime import date, datetime
 from typing import AsyncIterator
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import joinedload
 from sqlalchemy import case, cast, delete, func, insert, or_, update
-from sqlalchemy.dialects.postgresql import NUMRANGE
+from sqlalchemy.dialects.postgresql import NUMRANGE, insert as pg_insert
 
 from shared_models import User, Price, Favourite, Flat, Filter, FlatSale, FlatSalesImport
 from scraper.database.postgres import postgres_instance
@@ -197,7 +198,8 @@ async def get_subscribers(
     """Fetch telegram user ids for active filters that match the given city, district, deal type, and range conditions."""
 
     async with postgres_instance.SessionLocal() as db:  # Open async session
-        query = select(Filter.tg_user_id).where(
+        # one user can have several filters that match
+        query = select(Filter.tg_user_id).distinct().where(
             Filter.city == city,
             Filter.district == district,
             Filter.is_active == True,
@@ -277,3 +279,59 @@ async def find_sales_in_building(street_key: str, house_key: str, min_price_per_
                    FlatSale.price >= FlatSale.area * min_price_per_m2)
             .order_by(FlatSale.sold_at.desc(), FlatSale.deal_id.desc()))
         return result.scalars().all()
+
+
+async def ensure_user(tg_user_id: int, username: str | None) -> None:
+    """Store a user, or update the username of a stored one."""
+    # Telegram allows 32 characters, the column 30
+    username = username[:30] if username else None
+    async with postgres_instance.SessionLocal() as db:
+        await db.execute(
+            pg_insert(User)
+            .values(tg_user_id=tg_user_id, username=username)
+            .on_conflict_do_update(
+                index_elements=[User.tg_user_id],
+                set_={"username": username, "updated_at": func.now()}))
+        await db.commit()
+
+
+async def get_filters(tg_user_id: int) -> list[Filter]:
+    """Get all filters of a user, oldest first."""
+    async with postgres_instance.SessionLocal() as db:
+        result = await db.execute(
+            select(Filter).where(Filter.tg_user_id == tg_user_id).order_by(Filter.id))
+        return result.scalars().all()
+
+
+async def save_filter(tg_user_id: int, columns: dict, filter_id: int | None) -> bool:
+    """Add a filter, or change one if its id is given. Returns False if the user has no such filter."""
+    async with postgres_instance.SessionLocal() as db:
+        if filter_id is None:
+            db.add(Filter(tg_user_id=tg_user_id, **columns))
+            await db.commit()
+            return True
+        return await _change_filter(db, tg_user_id, filter_id, columns)
+
+
+async def set_filter_active(tg_user_id: int, filter_id: int, is_active: bool) -> bool:
+    """Pause or resume a filter. Returns False if the user has no such filter."""
+    async with postgres_instance.SessionLocal() as db:
+        return await _change_filter(db, tg_user_id, filter_id, {"is_active": is_active})
+
+
+async def _change_filter(db: AsyncSession, tg_user_id: int, filter_id: int, columns: dict) -> bool:
+    result = await db.execute(
+        update(Filter)
+        .where(Filter.id == filter_id, Filter.tg_user_id == tg_user_id)
+        .values(**columns))
+    await db.commit()
+    return result.rowcount > 0
+
+
+async def delete_filter(tg_user_id: int, filter_id: int) -> bool:
+    """Delete a filter. Returns False if the user has no such filter."""
+    async with postgres_instance.SessionLocal() as db:
+        result = await db.execute(
+            delete(Filter).where(Filter.id == filter_id, Filter.tg_user_id == tg_user_id))
+        await db.commit()
+        return result.rowcount > 0
